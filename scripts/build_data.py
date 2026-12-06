@@ -11,7 +11,8 @@ TYPES = ('quarterlyTotalRevenue,quarterlyNetIncome,quarterlyDilutedEPS,trailingP
          'annualCurrentLiabilities,annualNetIncome,annualTotalRevenue,annualOperatingCashFlow,annualFreeCashFlow,'
          'annualInterestExpense,annualAccountsReceivable,annualInventory,annualDilutedEPS,annualDilutedAverageShares,'
          'annualOperatingIncome,annualCashAndCashEquivalents,annualGrossProfit,quarterlyOperatingIncome,annualCurrentAssets,annualResearchAndDevelopment,annualCapitalExpenditure,'
-         'annualEBITDA,annualPretaxIncome,annualInterestIncomeNonOperating,annualOtherNonOperatingIncomeExpenses')   # last line: earnings-quality checks (14 Nov 2026)
+         'annualEBITDA,annualPretaxIncome,annualInterestIncomeNonOperating,annualOtherNonOperatingIncomeExpenses,'   # earnings-quality checks (14 Nov 2026)
+         'annualRetainedEarnings,annualNetPPE,annualSellingGeneralAndAdministration,annualReconciledDepreciation,annualTotalLiabilitiesNetMinorityInterest,annualLongTermDebt')   # Altman Z / Beneish M (checks.js, 7 Dec 2026)
 
 def get(url, tries=4):
     for i in range(tries):
@@ -497,6 +498,14 @@ def promoter_fields(s, pr):
     # institutions together, last quarter vs the one before (pts): is smart money adding or cutting right now?
     q2 = [r for r in (x.get('inst') or []) if len(r) > 2 and isinstance(r[1], (int, float)) and isinstance(r[2], (int, float))]
     if len(q2) >= 2: o['instQ'] = round(q2[-1][1] + q2[-1][2] - q2[-2][1] - q2[-2][2], 2)
+    # smart money (Stage 3, 7 Dec 2026): mutual funds' % (inside DII) and its change last quarter; promoters' own open-market
+    # buying and selling in the last 90 days (NSE insider-trading disclosures, build_corp.py 'ins'), in Rs
+    qm = [r for r in (x.get('inst') or []) if len(r) > 4 and isinstance(r[4], (int, float))]
+    if qm:
+        o['mf'] = round(qm[-1][4], 2)
+        if len(qm) >= 2: o['mfCh'] = round(qm[-1][4] - qm[-2][4], 2)
+    ins = x.get('ins') if isinstance(x.get('ins'), dict) else None
+    if ins and (ins.get('b90') or ins.get('s90')): o['pB90'] = ins.get('b90') or 0; o['pS90'] = ins.get('s90') or 0; o['pBn'] = ins.get('n90') or 0
     return o
 
 def peaks(hist, price):

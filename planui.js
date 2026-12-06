@@ -33,7 +33,8 @@ function plTicket(b, P) {
   else L.push(`   GTT OCO SELL ${q} · ${sl} · target trigger ₹${plTick(pl.T1)} (Target 1)`);
   L.push(`   ⚠ A stop-loss with a limit does NOT fill if the stock opens below ₹${plTick(PlanPort.slLimit(pl.SL))}. Then sell at market that morning — the app alerts you, but check.`);
   L.push(`   Risk ≈ ₹${Math.round(b.risk).toLocaleString('en-IN')} + charges ≈ ₹${Math.round(b.fees).toLocaleString('en-IN')}`);
-  if (pl.band) L.push(`   Circuit filter: ±${pl.band}% (upper circuit ₹${plTick(pl.uc)}${pl.ucRoom != null ? ` · headroom ${pl.ucRoom.toFixed(1)}R` : ''})`);
+  if (pl.band) L.push(`   Circuit filter: ±${pl.band}% (upper circuit ₹${plTick(pl.uc)}${pl.lc ? ` · lower circuit ₹${plTick(pl.lc)}` : ''}${pl.ucRoom != null ? ` · headroom ${pl.ucRoom.toFixed(1)}R` : ''})`);
+  if (b.ban) L.push(`   ⚠ In the F&O ban for ${b.ban} — expect sharp moves`);
   return L.join('\n');
 }
 async function plCopy(text, btn) {
@@ -94,6 +95,19 @@ function plSpark(series, w = 320, h = 70) {   // [[label, [[date, value]...], co
   return `<svg viewBox="0 -4 ${w} ${h + 8}" style="width:100%;max-width:${w}px;height:${h + 8}px" role="img" aria-label="equity curve">${series.map(x => line(x[1], x[2])).join('')}</svg>
     <div class="mut" style="font-size:12px">${series.map(x => `<span style="color:${x[2]}">━</span> ${esc(x[0])}`).join(' · ')}</div>`;
 }
+// tax and charges by financial year (PlanPort.tradeTax) for the trade journal and the paper portfolio (Stage 3, 7 Dec 2026)
+function plTaxTable(lots, who) {
+  if (typeof PlanPort === 'undefined' || !PlanPort.tradeTax || !lots.length) return '';
+  const Y = PlanPort.tradeTax(lots); if (!Y.length) return '';
+  const rs = v => (v > 0 ? '+' : v < 0 ? '−' : '') + inr(Math.abs(v));
+  const cur = Y[Y.length - 1], d = new Date(Date.now() + 19800e3).toISOString(), fyNow = +d.slice(5, 7) >= 4 ? +d.slice(0, 4) : +d.slice(0, 4) - 1;
+  const rows = Y.map(y => `<tr><td style="text-align:left">FY ${y.label}${y.fy === fyNow ? ' <small class="mut">(so far)</small>' : ''}</td><td>${y.n}</td>
+    <td class="${y.gross >= 0 ? 'up' : 'dn'}">${rs(y.gross)}</td><td class="dn">−${inr(y.fees)}</td><td>${rs(y.st)}</td><td>${y.lt ? rs(y.lt) : '–'}</td>
+    <td class="${y.tax ? 'dn' : ''}">${y.tax ? '−' + inr(y.tax) : '₹0'}</td><td class="${y.after >= 0 ? 'up' : 'dn'}"><b>${rs(y.after)}</b></td></tr>`).join('');
+  return `<h3 style="margin:12px 0 4px">💸 Charges and income tax${swq('stcg')} <small class="mut">(${esc(who)}, Indian stocks)</small></h3>
+    <div class="tw"><table class="pt" style="font-size:13px"><tr><th style="text-align:left">Financial year</th><th>Sales</th><th>Profit before charges</th><th>Charges</th><th>Short-term gain</th><th>Long-term gain</th><th>Tax (est.)</th><th>After charges &amp; tax</th></tr>${rows}</table></div>
+    <p class="mut" style="font-size:12px;margin:4px 0 0">${cur.carry ? `Loss carried forward: <b>${inr(cur.carry)}</b> (usable against future gains for 8 years, if you file your return on time). ` : ''}Estimate only: short-term gains (held up to 12 months) taxed 20% (15% before 23 Jul 2024); long-term 12.5% above ₹1.25 lakh a year; + 4% cess. Charges from the ${esc(PlanPort.COSTS.label)} schedule; STT is not deductible. ${cur.fy === fyNow && cur.tax > 10000 ? 'Tax above ₹10,000 in a year is due as advance tax (15 Jun, 15 Sep, 15 Dec, 15 Mar) — interest is charged if paid late. ' : ''}Surcharge and the basic exemption (if your total income is below the slab limit) are not included — check against your broker's capital-gains statement or your tax adviser.</p>`;
+}
 function plEvidence() {
   const BT = PLBT, TR = PLTR, ref = plRef(); if (!ref) return '';
   // after income tax, against what an investor would really do instead: a Nifty index fund (analyst review, 7 Dec 2026)
@@ -114,6 +128,7 @@ function plEvidence() {
   let trHTML = '<p class="mut">The paper portfolio starts with tonight\'s plan.</p>';
   if (TR && TR.sum) { const s = TR.sum, tt = s.trades || {};
     trHTML = `<p style="margin:0 0 4px">Started <b>${swDate(TR.start)}</b> with ${inr(TR.capital)} (1% risk a trade, ${esc(PlanPort.COSTS.label)} charges from 13 Nov 2026 — ₹0 brokerage before) and trades every evening's plan by itself — no real money. Now <b>${inr(s.end)}</b> (<span class="${s.ret >= 0 ? 'up' : 'dn'}">${sgn(s.ret, 2)}%</span>)${TR.niftyRet != null ? ` vs Nifty ${sgn(TR.niftyRet, 2)}%` : ''} · ${tt.n || 0} closed trade${tt.n === 1 ? '' : 's'}${tt.n ? `, ${pctS(tt.win)} won, ${sgn(tt.avgR, 2)}R a trade after costs` : ''} · open: ${(TR.openView || []).map(p => `${esc(plSym(p.s))} ${p.rem} @ ${inr2(p.entry)}`).join(', ') || 'none'} · paper orders for the next session: ${(TR.pendingView || []).map(o => esc(plSym(o.s))).join(', ') || 'none'}.</p>
+      ${(() => { const bk = TR.book || {}, L = []; for (const p of [...(bk.closed || []), ...(bk.open || [])]) for (const x of p.sells || []) L.push({ buy: p.d0, sell: x[0], qty: x[1], bp: p.entry, sp: x[2] }); return plTaxTable(L, 'paper portfolio'); })()}
       <p class="mut" style="font-size:12.5px">${(tt.n || 0) < 40 ? `It needs about 40 closed trades (2–4 months) before its result means much${tt.n ? ` — ${tt.n} so far` : ''}.` : 'Enough trades to start judging the rules on live data.'}</p>`; }
   return `<div class="card" id="plev" style="border-left:4px solid ${tone[0]}">
     <div class="disc" style="margin-bottom:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:8px 10px;font-size:12.5px;color:var(--ink)">
@@ -211,7 +226,7 @@ async function renderPlan(box) {
      <p style="margin:0 0 6px">Trend ${plGrade(b.grade)}${swq('tgrade')} <small class="mut">${b.ts}/100</small> · ${PL_SET[b.setup]}${swq(PL_GK[b.setup])} <small class="mut">score ${b.ss}/100${swq('setupsc')}</small> · confidence <b>${b.conf}</b>/100${swq('tconf')}${b.wStage === 2 ? ' <span class="tag" style="background:#dcfce7;color:#166534;margin-left:4px;font-weight:700">Stage 2 Advancing</span>' : b.wStage === 4 ? ' <span class="tag" style="background:#fee2e2;color:#991b1b;margin-left:4px;font-weight:700">Stage 4 Declining</span>' : ''}</p>
      <p style="margin:0 0 4px;font-size:14px"><b>Trend in plain words:</b> ${esc(b.tn.join('; '))}.</p>
      <p style="margin:0 0 4px;font-size:14px"><b>Why this setup:</b> ${esc(b.sw.join('; '))}${pl.moved ? `; the trigger sits just above the 52-week high ${inr2(b.hi52)}, so you buy only if it makes a new high` : ''}.</p>
-     ${pl.band ? `<p class="mut" style="margin:2px 0 4px;font-size:13px">Circuit filter: ±${pl.band}% · Upper circuit ${inr2(pl.uc)}${pl.ucRoom != null ? ` (${pl.ucRoom.toFixed(1)}R headroom)` : ''}</p>` : ''}
+     ${pl.band ? `<p class="mut" style="margin:2px 0 4px;font-size:13px">Circuit filter${swq('circuit')}: ±${pl.band}% · Upper circuit ${inr2(pl.uc)}${pl.ucRoom != null ? ` (${pl.ucRoom.toFixed(1)}R headroom)` : ''}${pl.lc ? ` · Lower circuit ${inr2(pl.lc)}${pl.band <= 5 ? ' <b class="dn">— your stop-loss may not fill if it locks there</b>' : ''}` : ''}</p>` : b.fno || b.ban ? `<p class="mut" style="margin:2px 0 4px;font-size:13px">No fixed price band (F&O stock: limits flex with the index)${b.ban ? ` · <b class="dn">in the F&O ban for ${esc(b.ban)}</b>${swq('fnoban')}` : ''}</p>` : ''}
      ${b.cdl !== undefined ? `<p style="margin:0 0 4px;font-size:14px"><b>Signal-day candle${swq('clv')}:</b> ${plCdlTxt(b.cdl)}.${(() => { const r = plRef(), k = b.cdl && plClBand(b.cdl.cl), x = r && r.byClose && k && r.byClose[k]; return x ? ` <span class="mut">History test, ${PL_CLB[k].replace(/ \(.*/, '').toLowerCase()} closes: ${x.n} trades, won ${pctS(x.win)}, ${sgn(x.avgR, 2)}R each.</span>` : ''; })()}</p>` : ''}
      ${b.warn.length ? `<p class="dn" style="margin:0 0 4px;font-size:13.5px">⚠ ${b.warn.map(esc).join(' · ')}</p>` : ''}
      <div class="tw"><table class="pt plk"><tr><th>Entry${swq('trigger')}</th><th>Aggressive</th><th><b>Normal ✔</b></th><th>Conservative</th><th>Ideal</th></tr><tr><td></td><td>${inr2(pl.ent.aggr)}<br><small class="mut">at the open</small></td><td><b>${inr2(pl.ent.norm)}</b><br><small class="mut">buy-stop</small></td><td>${inr2(pl.ent.cons)}<br><small class="mut">after a close above</small></td><td>${inr2(pl.ent.ideal[0])}–${r2s(pl.ent.ideal[1])}<br><small class="mut">${b.setup === 'breakout' ? 'retest' : 'dip to 20 EMA'}</small></td></tr>
@@ -1076,6 +1091,7 @@ async function renderTrades(box) {
       <div><span>Average result</span><b class="${avgR >= 0 ? 'up' : 'dn'}">${sgn(avgR, 2)}R</b></div>
       <div><span>Total P&amp;L</span><b class="${tot >= 0 ? 'up' : 'dn'}">${sgn(tot, 0)} ${ccyMode === 'usd' ? '$' : '₹'}</b></div>
     </div>
+    ${ccyMode === 'usd' ? '' : plTaxTable(A.trades.filter(x => /\.(NS|BO)$/.test(x.s)).flatMap(x => (x.sold || []).map(s => ({ buy: x.date, sell: s.d, qty: s.q, bp: x.entry, sp: s.p }))), 'your trade journal')}
     <p class="mut" style="font-size:13px;margin:8px 0 4px">By setup: ${Object.entries(bySet).map(([k, a]) => `${esc(PL_SET[k] || k)} ${a.length} trade${a.length === 1 ? '' : 's'}, ${Math.round(a.filter(j => j.pl > 0).length / a.length * 100)}% won, ${sgn(a.reduce((s, j) => s + j.R, 0) / a.length, 2)}R`).join(' · ')}${J.length < 20 ? ' — under 20 trades says little; keep logging.' : ''}</p>
     <div class="tw"><table class="pt" id="trj"><tr><th style="text-align:left">Stock</th><th>Discipline</th><th>Bought</th><th>Sold (avg)</th><th>P&amp;L</th><th>R</th><th></th></tr>${J.map(j => {
       const isUS = !/\.(NS|BO)$/.test(j.t.s);

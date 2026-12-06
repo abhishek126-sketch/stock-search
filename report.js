@@ -56,7 +56,13 @@ function buildReport(d, k, A) {
   R.evEbit = isNum(R.ev) && eb && eb[1] > 0 && !fin ? R.ev / eb[1] : undefined;
   R.ps = isNum(k.mcap) && rev.length && last(rev)[1] > 0 ? k.mcap / last(rev)[1] : undefined;
   R.fcfy = isNum(k.mcap) && isNum(R.fcf) && !fin ? R.fcf / k.mcap : undefined;
-  R.peHist = L('trailingPeRatio').filter(x => x[1] > 0); R.pbHist = L('trailingPbRatio').filter(x => x[1] > 0);
+  // own valuation history: month-end P/E and P/B over the price history (checks.js valHistory, up to 5 years); the source's
+  // ~10 quarterly snapshots only when that can't be built
+  { const vh = typeof valHistory === 'function' ? valHistory(d) : null;
+    R.peHist = vh && vh.pe.length >= 12 ? vh.pe : L('trailingPeRatio').filter(x => x[1] > 0); R.pbHist = vh && vh.pb.length >= 12 ? vh.pb : L('trailingPbRatio').filter(x => x[1] > 0);
+    R.vhMonthly = !!(vh && vh.pe.length >= 12); }
+  // fraud / distress checks (checks.js)
+  if (typeof piotroski === 'function') { R.piot = piotroski(d); R.altZ = altmanZ(d); R.benM = beneishM(d); }
   // technicals
   const hist = d.hist || [], cls = hist.map(x => x[1]), T = R.T = {};
   T.d20 = sma(cls, 20); T.d50 = k.dma50; T.d200 = k.dma200; T.rsi = k.rsi;
@@ -258,13 +264,16 @@ function reportSections(d, k, A) {
    ${scoreHTML(R.tech, '', 'Support/resistance = the two nearest swing lows below / swing highs above the price; a swing point is the lowest/highest close within ±5 sessions, over ~13 months of daily closes. MACD = EMA12 − EMA26; signal = EMA9 of MACD. Volume from the last 50 sessions.')}`));
   // 11 Valuation
   const hs = a => a.length >= 3 ? { min: Math.min(...a.map(x => x[1])), med: median(a.map(x => x[1])), max: Math.max(...a.map(x => x[1])), from: a[0][0] } : null, ph = hs(R.peHist), bh = hs(R.pbHist);
+  // share of past months that were cheaper than today (0 = cheapest in the history, 100 = dearest)
+  const pctOf = (a, cur) => a.length >= 12 && isNum(cur) ? Math.round(a.filter(x => x[1] < cur).length / a.length * 100) : null, pp = k.loss ? null : pctOf(R.peHist, k.pe), bp = pctOf(R.pbHist, k.pb);
+  const pTag = p => p == null ? '' : ` <small class="${p <= 20 ? 'up' : p >= 80 ? 'dn' : 'mut'}" title="share of past month-ends with a lower value">· dearer than ${p}% of months</small>`;
   const vrow = (l, cur, h, sm) => `<tr><td>${l}</td><td>${cur}</td><td>${h || '<span class="mut">n/a</span>'}</td><td>${sm === undefined ? '<span class="mut">n/a</span>' : sm}</td></tr>`;
   out.push(RSEC(11, 'r-val', '⚖️ Valuation', `<div class="tw"><table><tr><th>Multiple</th><th>Now</th><th>Own history (min / median / max)</th><th>Sector median</th></tr>
-   ${vrow('P/E', k.loss ? 'loss' : nn(k.pe), ph ? `${ph.min.toFixed(1)} / ${ph.med.toFixed(1)} / ${ph.max.toFixed(1)} <small class="mut">since ${ph.from.slice(0, 7)}</small>` : '', S && isNum(S.pe) ? S.pe.toFixed(1) : undefined)}
-   ${vrow('P/B', nn(k.pb, 2), bh ? `${bh.min.toFixed(2)} / ${bh.med.toFixed(2)} / ${bh.max.toFixed(2)}` : '', S && isNum(S.pb) ? S.pb.toFixed(2) : undefined)}
+   ${vrow('P/E', k.loss ? 'loss' : nn(k.pe), ph ? `${ph.min.toFixed(1)} / ${ph.med.toFixed(1)} / ${ph.max.toFixed(1)} <small class="mut">since ${ph.from.slice(0, 7)}</small>${pTag(pp)}` : '', S && isNum(S.pe) ? S.pe.toFixed(1) : undefined)}
+   ${vrow('P/B', nn(k.pb, 2), bh ? `${bh.min.toFixed(2)} / ${bh.med.toFixed(2)} / ${bh.max.toFixed(2)}${pTag(bp)}` : '', S && isNum(S.pb) ? S.pb.toFixed(2) : undefined)}
    ${vrow('EV / EBIT', R.fin ? 'n/m' : nn(R.evEbit))}${vrow('P/S', nn(R.ps, 2))}${vrow('FCF yield', R.fin ? 'n/m' : pct1(R.fcfy))}${vrow('Dividend yield', pct1(k.dy))}${vrow('PEG', nn(R.peg, 2))}</table></div>
    <p>${ph && isNum(k.pe) && !k.loss ? `P/E is ${k.pe > ph.med * 1.15 ? 'above' : k.pe < ph.med * 0.85 ? 'below' : 'close to'} its own median (${ph.med.toFixed(1)}) in the available history${S && isNum(S.pe) ? ` and ${k.pe > S.pe * 1.15 ? 'above' : k.pe < S.pe * 0.85 ? 'below' : 'close to'} the sector median` : ''}.` : ''}</p>
-   ${how('Own history uses the source\'s trailing P/E and P/B snapshots (about 10 quarterly points, so "history" is short). EV = market cap + total debt − cash. FCF yield = latest FY free cash flow ÷ market cap. Sector medians are across this app\'s stock universe.')}
+   ${how((R.vhMonthly ? 'Own history = the P/E and P/B at every month-end over the price history (up to 5 years): price ÷ the last 4 reported quarters\' EPS (or the last full year), book value from the last year-end balance sheet, each counted from about 45–60 days after the period ends, when it was published. ' : 'Own history uses the source\'s trailing P/E and P/B snapshots (about 10 quarterly points, so "history" is short). ') + 'EV = market cap + total debt − cash. FCF yield = latest FY free cash flow ÷ market cap. Sector medians are across this app\'s stock universe.')}
    <h3>Sector context</h3>${inner(sectorSection(d, k))}`));
   out.push(RSEC(12, 'r-peers', '👥 Peer comparison', inner(peersSection(d))));
   return { R, sc, X, conf, out, T, S };
@@ -290,8 +299,25 @@ function fullReport(d, k, A) {
   if (isNum(T.beta) && T.beta > 1.5) ex('flag', 'High beta', T.beta.toFixed(2) + ' (flag if > 1.5)');
   if (ed.length && ed[0] - Date.now() / 1000 < 14 * DAY) ex('warn', 'Results due soon', `${dstr(ed[0])} — event risk: the price can gap either way`);
   A.watch.forEach(w => ex('warn', 'Watch', w));
+  // fraud / distress scores (checks.js) and, for banks, bad loans and capital from their results filings
+  const pf = R.piot, az = R.altZ, bm = R.benM, bk = d.bankNSE, fy = t => t ? ' (FY ' + String(t).slice(0, 4) + ')' : '';
+  if (az && isNum(az.z) && az.zone === 'distress') ex('flag', 'Altman Z-score: distress zone', `${az.z.toFixed(2)}${fy(az.fy)} — below 4.35 on the emerging-market version; heavy-asset cyclicals can sit here in normal times, but check debt and cash`);
+  if (bm && bm.flag) ex('flag', 'Beneish M-score above −1.78', `${bm.m.toFixed(2)}${fy(bm.fy)} — the accounts look like those of companies later caught inflating profits; read the receivables, accruals and auditor notes`);
+  if (pf && isNum(pf.score) && pf.score <= 3) ex('flag', 'Weak Piotroski F-score', `${pf.score}/9${fy(pf.fy)} — the business weakened on most tests last year`);
+  if (bk && isNum(bk.gnpa) && bk.gnpa > 0.04) ex('flag', 'High bad loans', `gross NPA ${(bk.gnpa * 100).toFixed(2)}% (flag above 4%)`);
+  if (bk && isNum(bk.cet1) && bk.cet1 > 0 && bk.cet1 < 0.1) ex('flag', 'Thin capital', `CET1 ${(bk.cet1 * 100).toFixed(1)}% (flag below 10%; RBI minimum with buffer 8%)`);
   const nfl = R.flags + extra.filter(x => x.includes('class="flag"')).length;
-  out.push(RSEC(15, 'r-flags', `🚩 Red flags & warnings <span class="mut">(${nfl} flagged)</span>`, inner(redFlagsSection(d, k)).replace('</ul>', extra.join('') + '</ul>')));
+  const zc = z => ({ strong: '#15803d', safe: '#15803d', average: '#a16207', grey: '#a16207', weak: '#b91c1c', distress: '#b91c1c' })[z] || 'inherit';
+  const ckRow = (name, gk, o, val, verdict, col) => `<tr><td style="text-align:left">${name}${typeof gq === 'function' ? gq(gk) : ''}</td><td>${o && o.na ? `<span class="mut">${esc(o.na)}</span>` : `<b style="color:${col}">${val}</b>`}</td><td style="text-align:left">${o && !o.na ? verdict : ''}</td></tr>`;
+  const ckHTML = !pf && !bk ? '' : `<h3>🩺 Fraud and distress checks</h3>
+   ${bk ? `<div class="kv"><div><span>Gross NPA (bad loans)</span><b>${pct1(bk.gnpa)}</b></div><div><span>Net NPA (after provisions)</span><b>${pct1(bk.nnpa)}</b></div><div><span>CET1 capital ratio</span><b>${pct1(bk.cet1)}</b></div><div><span>As of</span><b>${esc(bk.qe || '')}</b></div></div><p class="mut" style="font-size:12.5px">From the bank's own standalone results filed on NSE. Gross NPA under 2% and net NPA under 0.5% are clean; CET1 above 13% is a strong buffer.</p>` : ''}
+   ${pf ? `<div class="tw"><table class="pt"><tr><th style="text-align:left">Check</th><th>Result</th><th style="text-align:left">Meaning</th></tr>
+   ${ckRow('Piotroski F-score', 'piot', pf, pf.score + '/9', pf.zone === 'strong' ? 'strong year: most measures improved' : pf.zone === 'weak' ? 'weak year: most measures got worse' : 'mixed year' + (pf.n < 9 ? ` <small class="mut">(${pf.raw} of ${pf.n} tests with data, scaled to 9)</small>` : ''), zc(pf.zone))}
+   ${ckRow('Altman Z-score (emerging markets)', 'altman', az, isNum(az.z) ? az.z.toFixed(2) : '', az.zone === 'safe' ? 'safe zone (above 5.85)' : az.zone === 'grey' ? 'grey zone (4.35–5.85)' : 'distress zone (below 4.35)', zc(az.zone))}
+   ${ckRow('Beneish M-score', 'beneish', bm, isNum(bm.m) ? bm.m.toFixed(2) : '', bm.flag ? 'above −1.78: looks like companies later caught inflating profits — check the accounts' : 'below −1.78: no sign of inflated profits', bm.flag ? '#b91c1c' : '#15803d')}</table></div>
+   ${pf.parts && !pf.na ? `<details class="how"><summary>The 9 Piotroski tests${fy(pf.fy)}</summary><ul>${pf.parts.map(p => `<li>${p.ok == null ? '➖' : p.ok ? '✅' : '❌'} ${esc(p.name)} <span class="mut">— ${esc(p.why)}</span></li>`).join('')}</ul></details>` : ''}
+   ${how('Piotroski F-score: 9 pass/fail tests on the latest year vs the one before (profit, operating cash flow, return on assets rising, cash flow above profit, debt falling, current ratio rising, no new shares, gross margin rising, asset turnover rising). Altman Z″ (1995, for emerging markets and non-manufacturers) = 3.25 + 6.56 × working capital ÷ assets + 3.26 × retained earnings ÷ assets + 6.72 × EBIT ÷ assets + 1.05 × book equity ÷ total liabilities. Beneish M-score = −4.84 + 0.92 DSRI + 0.528 GMI + 0.404 AQI + 0.892 SGI + 0.115 DEPI − 0.172 SGAI + 4.679 TATA − 0.327 LVGI (receivables, margins, asset quality, sales growth, depreciation, overheads, accruals, leverage, this year vs last). Annual figures from Yahoo Finance and NSE results; Indian companies\' SG&A and depreciation lines are reported unevenly, so treat a single flag as a prompt to read the accounts, not proof. Not used for banks, NBFCs and insurers.')}` : ''}`;
+  out.push(RSEC(15, 'r-flags', `🚩 Red flags & warnings <span class="mut">(${nfl} flagged)</span>`, inner(redFlagsSection(d, k)).replace('</ul>', extra.join('') + '</ul>') + ckHTML));
   out.push(RSEC(16, 'r-cagr', `📐 Expected CAGR (3–5 years) <span class="mut">(${isNum(X.tot) ? sgnPct(X.tot) + '/yr' : 'n/a'})</span>`, `<div id="cgBody">${cagrBody(d, k, R)}</div><p class="disc">Model arithmetic on editable assumptions — not a forecast or promise of returns.</p>`));
   out.push(RSEC(17, 'r-fv', `💰 Fair value range <span class="mut">(${R.fv ? fmtP(R.fv.low, c) + ' – ' + fmtP(R.fv.high, c) : 'n/a'})</span>`, `${R.fv ? `<div class="kv"><div><span>Low (25th percentile)</span><b>${fmtP(R.fv.low, c)}</b></div><div><span>Base (median)</span><b>${fmtP(R.fv.base, c)}</b></div><div><span>High (75th percentile)</span><b>${fmtP(R.fv.high, c)}</b></div><div><span>Price</span><b>${fmtP(P, c)}</b></div><div><span>Margin of safety vs base</span><b class="${R.mos >= 0 ? 'up' : 'dn'}">${Math.round(R.mos * 100)}%</b></div></div>` : `<p>${NA}</p>`}
    ${how(`Low/base/high = 25th/50th/75th percentile of the ${R.fv ? R.fv.n : 0} intrinsic-value methods below that produced a positive value (quartiles damp outliers). Edit the assumptions in the methods table to see the effect (the range above refreshes on next render).`)}
@@ -353,7 +379,7 @@ function fullReport(d, k, A) {
    <li><b>News:</b> ${d.news ? `Google News RSS, ${dt(d.news.asOf)}` : 'not available'}.</li>
    <li><b>Sector/peer medians & relative strength:</b> this app's snapshot of ${R.india ? 'NIFTY 500' : 'S&P 500'} stocks, ${sumAsOf()}.</li></ul>
    <h3>Missing for this stock</h3><p>${conf.missing.length ? conf.missing.join(', ') : 'none of the tracked fields'}.</p>
-   <h3>Never available from these free sources</h3><p class="mut">Segment/customer/geographic split, management guidance and concall commentary, NPAs/capital adequacy for banks, 10-year statement history, auditor remarks, related-party transactions. Check annual reports, exchange filings and Screener/Moneycontrol.</p>`));
+   <h3>Never available from these free sources</h3><p class="mut">Segment/customer/geographic split, management guidance and concall commentary, 10-year statement history, auditor remarks, related-party transactions. Check annual reports, exchange filings and Screener/Moneycontrol.</p>`));
   // 25 Conflicts
   const cf = [], hi = s => isNum(s) && s >= 60, lo = s => isNum(s) && s < 40, an = d.analyst;
   if ((hi(R.graham.score) || (isNum(R.mos) && R.mos > 0.2)) && lo(R.tech.score)) cf.push(`<b>Value vs trend:</b> looks cheap (Graham ${sv(R.graham.score)}${isNum(R.mos) ? ', margin of safety ' + Math.round(R.mos * 100) + '%' : ''}) but technicals are weak (${sv(R.tech.score)}) — the market may be pricing in a problem, or it is a value opportunity before a turn.`);

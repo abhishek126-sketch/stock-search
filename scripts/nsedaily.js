@@ -9,7 +9,10 @@
 //      within 30 days, short label].
 //   3. Price bands (24 Nov 2026) — NSE's daily security list (sec_list.csv): each stock's circuit limit for the next session
 //      (2 / 5 / 10 / 20%; 'No Band' = F&O stocks and ETFs, whose limits flex). data/bands.json { built, b: { SYM: % or 0 } }.
-//      build_quotes.py uses it to drop live quotes that no circuit limit allows (a bad Yahoo tick).
+//      build_quotes.py uses it to drop live quotes that no circuit limit allows (a bad Yahoo tick). Summary row: band (% or 0).
+//   4. F&O ban list (Stage 3, 7 Dec 2026) — NSE's fo_secban.csv: stocks whose futures & options open interest crossed 95% of
+//      the market-wide limit; no new F&O positions until it falls below 80%. data/ban.json { built, d: trade date, s: [SYM] };
+//      summary row / stock file: ban = trade date. The Daily plan warns before buying one.
 const fs = require('fs'), path = require('path');
 const OUT = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', 'Accept': '*/*', 'Accept-Language': 'en-US,en;q=0.9' };
@@ -93,30 +96,43 @@ async function bands() {
   console.log('price bands:', Object.keys(b).length, 'stocks');
   return b;
 }
+async function fnoBan() {
+  const csv = await get('https://nsearchives.nseindia.com/content/fo/fo_secban.csv');
+  const L = (csv || '').trim().split(/\r?\n/), m = /Trade Date\s+(\d{1,2}-[A-Za-z]{3}-\d{4})/i.exec(L[0] || '');
+  if (!m) throw new Error('unexpected fo_secban.csv: ' + (L[0] || '').slice(0, 60));
+  const s = L.slice(1).map(l => (l.split(',')[1] || '').trim()).filter(x => /^[A-Z0-9&-]+$/.test(x));
+  const o = { built: Math.floor(Date.now() / 1000), d: iso(m[1]), s };
+  fs.writeFileSync(path.join(OUT, 'ban.json'), JSON.stringify(o));
+  console.log('F&O ban list for', o.d + ':', s.length ? s.join(' ') : 'none');
+  return o;
+}
 // short label for the list badge
 const caShort = s => /bonus/i.test(s) ? 'Bonus ' + ((/\d+\s*:\s*\d+/.exec(s) || [''])[0]) : /split|sub-?division/i.test(s) ? 'Split' : /rights/i.test(s) ? 'Rights' : /buy ?back/i.test(s) ? 'Buyback' : /demerger/i.test(s) ? 'Demerger' : /dividend/i.test(s) ? 'Dividend' + ((/Rs\.?\s*([\d.]+)|Re\.?\s*([\d.]+)/i.exec(s) || []).slice(1).filter(Boolean).map(v => ' ₹' + v)[0] || '') : s.slice(0, 20);
 async function main() {
   // --ca: only refresh data/ca.json (bonus / split list), run before build_data.py so the same refresh can use it
   if (process.argv.includes('--ca')) { try { await actions(); } catch (e) { console.log('corporate actions failed:', e.message); } return; }
-  let dl = null, ca = null;
-  try { await bands(); } catch (e) { console.log('price bands failed (quotes keep the wide check):', e.message); }
+  let dl = null, ca = null, bd = null, bn = null;
+  try { bd = await bands(); } catch (e) { console.log('price bands failed (quotes keep the wide check):', e.message); }
+  try { bn = await fnoBan(); } catch (e) { console.log('F&O ban list failed:', e.message); }
   try { dl = await delivery(); } catch (e) { console.log('delivery failed:', e.message); }
   try { ca = await actions(); } catch (e) { console.log('corporate actions failed:', e.message); }
-  if (!dl && !ca) return;
+  if (!dl && !ca && !bd && !bn) return;
   const sp = path.join(OUT, 'summary.json'), S = JSON.parse(fs.readFileSync(sp, 'utf8'));
   const today = ymd(new Date(Date.now() + IST)), in30 = ymd(new Date(Date.now() + IST + 30 * 864e5));
   let nd = 0, nc = 0;
   for (const row of S.rows) {
     if (!/\.NS$/.test(row.s)) continue;
     const b = row.s.slice(0, -3), dv = dl && dl.sym[b], ac = ca && ca[b];
-    delete row.dp; delete row.dpA; delete row.dpD; delete row.caN;
+    delete row.dp; delete row.dpA; delete row.dpD; delete row.caN; delete row.ban;
+    if (bd) { delete row.band; if (b in bd) row.band = bd[b]; }
+    const banned = !!(bn && bn.s.includes(b)); if (banned) row.ban = bn.d;
     if (dv && dv.length) { const l = dv[dv.length - 1], a = dv.slice(-21, -1); row.dp = l[1]; row.dpD = l[0]; if (a.length >= 5) row.dpA = Math.round(a.reduce((s, r) => s + r[1], 0) / a.length * 10) / 10; nd++; }
     const nx = ac && ac.filter(r => r[0] >= today && r[0] <= in30).pop(); if (nx) { row.caN = [nx[0], caShort(nx[1])]; nc++; }
-    const fp = path.join(OUT, 's', row.s + '.json'); if (!fs.existsSync(fp) || (!dv && !ac)) continue;
-    try { const d = JSON.parse(fs.readFileSync(fp, 'utf8')); if (dv) d.deliv = dv.slice(-20); if (ac) d.ca = ac.slice(0, 40); fs.writeFileSync(fp, JSON.stringify(d)); } catch { }
+    const fp = path.join(OUT, 's', row.s + '.json'); if (!fs.existsSync(fp) || (!dv && !ac && !bn)) continue;
+    try { const d = JSON.parse(fs.readFileSync(fp, 'utf8')); if (dv) d.deliv = dv.slice(-20); if (ac) d.ca = ac.slice(0, 40); if (banned) d.ban = bn.d; else delete d.ban; fs.writeFileSync(fp, JSON.stringify(d)); } catch { }
   }
   fs.writeFileSync(sp, JSON.stringify(S));
   console.log('rows with delivery %', nd, '| with an ex-date in the next 30 days', nc);
 }
 if (require.main === module) main();
-module.exports = { caShort, bands };
+module.exports = { caShort, bands, fnoBan };

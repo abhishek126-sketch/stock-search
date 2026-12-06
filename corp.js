@@ -117,12 +117,20 @@ function promoterHTML(d, x) {
       return ` <span class="${c >= 0.5 ? 'up' : c <= -0.5 ? 'dn' : 'mut'}">${c >= 0.5 ? '▲ increasing' : c <= -0.5 ? '▼ decreasing' : 'flat'} (${c >= 0 ? '+' : ''}${c.toFixed(2)} pts since ${qd(v[0][0])})</span>`; };
     fii = `<h3>🌍 Institutional holding${cpq('inst')}</h3><div class="tw"><table><tr><th>Quarter</th>${inst.map(q => `<th>${qd(q[0])}</th>`).join('')}</tr>
       <tr><td>FII / FPI %${cpq('fii')}</td>${inst.map(q => `<td>${isNum(q[1]) ? q[1].toFixed(2) : '–'}</td>`).join('')}</tr>
-      <tr><td>DII %${cpq('dii')}</td>${inst.map(q => `<td>${isNum(q[2]) ? q[2].toFixed(2) : '–'}</td>`).join('')}</tr></table></div>
-      <p style="margin:4px 0"><b>FII${cpq('fiitrend')}:</b>${tr(1) || ' <span class="mut">trend needs 2+ quarters (filling in)</span>'} · <b>DII:</b>${tr(2) || ' <span class="mut">—</span>'}</p>`;
+      <tr><td>DII %${cpq('dii')}</td>${inst.map(q => `<td>${isNum(q[2]) ? q[2].toFixed(2) : '–'}</td>`).join('')}</tr>${inst.some(q => isNum(q[4])) ? `
+      <tr><td>&nbsp;&nbsp;of which mutual funds %${cpq('smartmoney')}</td>${inst.map(q => `<td>${isNum(q[4]) ? q[4].toFixed(2) : '–'}</td>`).join('')}</tr>` : ''}</table></div>
+      <p style="margin:4px 0"><b>FII${cpq('fiitrend')}:</b>${tr(1) || ' <span class="mut">trend needs 2+ quarters (filling in)</span>'} · <b>DII:</b>${tr(2) || ' <span class="mut">—</span>'}${inst.filter(q => isNum(q[4])).length >= 2 ? ` · <b>Mutual funds:</b>${tr(4)}` : ''}</p>`;
   } else if (!bse) fii = `<p class="mut"><b>FII${cpq('fii')} / DII${cpq('dii')} holding:</b> not read yet — taken from each quarterly shareholding filing, filling in over the next few days.</p>`;
   else fii = `<p class="mut"><b>FII / DII holding:</b> not available for BSE-only stocks (BSE's shareholding data can't be downloaded automatically).</p>`;
+  // insider trades (Stage 3, 7 Dec 2026): promoters / directors buying or selling on the open market with their own money,
+  // from NSE's SEBI insider-trading disclosures (build_corp.py insider())
+  const ins = x.ins, crS = v => v >= 1e7 ? '₹' + (v / 1e7).toFixed(v >= 1e9 ? 0 : 1) + ' cr' : '₹' + (v / 1e5).toFixed(1) + ' lakh';
+  const insHTML = bse ? '' : !ins ? '<p class="mut"><b>Insider trades:</b> not read yet — filling in over the next few days.</p>'
+    : !ins.t.length ? `<p><b>Insider trades${cpq('smartmoney')}:</b> <span class="mut">no promoter or director bought or sold on the open market in the last 12 months.</span></p>`
+    : `<h3>🧠 Insider trades — last 12 months${cpq('smartmoney')}</h3>${ins.b90 || ins.s90 ? `<p style="margin:2px 0 4px">Promoters in the last 90 days: ${ins.b90 ? `<b class="up">bought ${crS(ins.b90)}</b>` : ''}${ins.b90 && ins.s90 ? ' · ' : ''}${ins.s90 ? `<b class="dn">sold ${crS(ins.s90)}</b>` : ''}${ins.b90 > ins.s90 * 2 && ins.b90 >= 1e6 ? ' — <span class="up">promoters are putting their own money in, a good sign</span>' : ins.s90 > ins.b90 * 2 && ins.s90 >= 1e7 ? ' — <span class="dn">promoters are selling; check why (debt, tax, family split?)</span>' : ''}</p>` : ''}
+      <div class="tw"><table><tr><th>Date</th><th style="text-align:left">Who</th><th>Bought / sold</th><th>Shares</th><th>Value</th></tr>${ins.t.map(r => `<tr><td>${esc(r[0])}</td><td style="text-align:left">${esc(r[5])} <small class="mut">${r[1] === 'P' ? 'promoter' : 'director / officer'}</small></td><td class="${r[2] === 'B' ? 'up' : 'dn'}">${r[2] === 'B' ? 'Bought' : 'Sold'}</td><td>${r[3].toLocaleString('en-IN')}</td><td>${crS(r[4])}</td></tr>`).join('')}</table></div>`;
   const link = bse ? `https://www.bseindia.com/stock-share-price/x/${esc(base)}/${esc(x.code || '')}/` : `https://www.nseindia.com/get-quotes/equity?symbol=${encodeURIComponent(base)}`;
-  return `<div class="card nogq" id="promoter"><h2>👥 Promoter holding, pledge &amp; FIIs</h2>${hold}${pledge}${fii}
+  return `<div class="card nogq" id="promoter"><h2>👥 Promoter holding, pledge &amp; FIIs</h2>${hold}${pledge}${fii}${insHTML}
     <p class="src">${bse ? 'Yahoo Finance holder data (approximate).' : 'NSE shareholding-pattern and pledge disclosures (quarterly); Yahoo Finance "insiders" shown as a cross-check.'} Promoters are the founders / controlling group. A falling stake or a high pledge is a reason to read the filings, not a verdict. <a href="${link}" target="_blank" rel="noopener">Shareholding on ${bse ? 'BSE' : 'NSE'} ↗</a></p></div>`;
 }
 // ===== Growth plans, orders received / completed, court cases & legal matters (Indian stocks) =====

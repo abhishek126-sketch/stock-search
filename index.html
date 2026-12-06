@@ -170,7 +170,7 @@ dialog{border-top:5px solid #6366f1}
 </div>
 <div id="view" hidden></div>
 </main>
-<dialog id="dlg"><h2 style="margin-top:0">Settings</h2><p><a href="#glossary" data-close>📖 Glossary — plain-English meaning of every term</a></p>
+<dialog id="dlg"><h2 style="margin-top:0">Settings</h2><p><a href="#glossary" data-close>📖 Glossary — plain-English meaning of every term</a><br><a href="#health" data-close>🩺 Data health — figures tonight's check found suspicious</a></p>
 <p class="mut">Built-in data (no key needed): ~3,600 stocks — NIFTY 500 + NIFTY Microcap 250 (NSE) + S&amp;P 500 (US), tagged Large / Mid / Small / Micro / US — plus all NSE-listed ETFs, ~150 major US ETFs and every NSE/BSE penny stock under ₹50, refreshed several times each weekday from Yahoo Finance's public data by a GitHub Action.</p>
 <label><b>Alpha Vantage API key (optional)</b></label>
 <input id="avkey" type="password" placeholder="Paste your free key"><p class="mut">Adds: a live price refresh button, and searching stocks outside the built-in list (BSE codes such as <code>500325.BSE</code> / any US ticker). Get a free key at <a href="https://www.alphavantage.co/support/#api-key" target="_blank" rel="noopener">alphavantage.co/support/#api-key</a> (free tier ≈ 25 requests/day). The key stays only in this browser (localStorage).</p>
@@ -187,7 +187,7 @@ dialog{border-top:5px solid #6366f1}
 <li><b>Generate token</b>, copy it (starts with <code>github_pat_</code>), paste into ⚙ Settings here and Save.</li></ol>
 <p class="mut">The token stays in this browser only. Revoke anytime on the same GitHub page.</p>
 <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn sec" data-close>Close</button><button class="btn" data-tokset>Open Settings</button></div></dialog>
-<script src="indicators.js"></script><script src="app.js"></script><script src="ext.js"></script><script src="live.js"></script><script src="intraday.js"></script><script src="glossary.js"></script><script src="report.js"></script><script src="alerts.js"></script><script src="moat.js"></script><script src="etf.js"></script><script src="glossary2.js"></script><script src="glossary3.js"></script><script src="corp.js"></script><script src="swot.js"></script><script src="auto.js"></script><script src="doubt.js"></script><script src="score.js"></script><script src="dmasetup.js"></script><script src="planport.js"></script><script src="swingui.js"></script><script src="planui.js"></script>
+<script src="indicators.js"></script><script src="app.js"></script><script src="ext.js"></script><script src="live.js"></script><script src="intraday.js"></script><script src="glossary.js"></script><script src="checks.js"></script><script src="report.js"></script><script src="alerts.js"></script><script src="moat.js"></script><script src="etf.js"></script><script src="glossary2.js"></script><script src="glossary3.js"></script><script src="corp.js"></script><script src="swot.js"></script><script src="auto.js"></script><script src="doubt.js"></script><script src="score.js"></script><script src="dmasetup.js"></script><script src="planport.js"></script><script src="swingui.js"></script><script src="planui.js"></script>
 <button id="topBtn" type="button" title="Go to top" aria-label="Go to top">↑</button>
 <script src="boot.js"></script>
 </body></html>

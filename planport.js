@@ -241,6 +241,45 @@
     return { E, g, streak95, estMaxDD };
   }
 
-  const API = { COSTS, BROKERS, costsFor, brokerage, buyCost, sellCost, tripCost, maxPositions, buildPortfolio, manageDay, fillBuy, THEMES, themeOf, slLimit, trailLevel, closeExit, tradeActions, planGate, calcKelly, runMonteCarlo, calcExpectancy };
+  // ---- 5. Indian income tax on closed delivery trades (Stage 3 of the analyst review, 7 Dec 2026), for the trade journal
+  // and the paper portfolio. lots: [{ buy: 'YYYY-MM-DD', sell: 'YYYY-MM-DD', qty, bp, sp }] - one per sale.
+  //   held 12 months or less -> short-term gain (STCG): 15% for sales before 23 Jul 2024, 20% from then
+  //   held more than 12 months -> long-term gain (LTCG): 10% / 12.5%, only above the yearly exemption (₹1 lakh / ₹1.25 lakh)
+  //   + 4% cess. Charges except STT reduce the gain (brokerage, exchange / SEBI fees, GST, stamp, DP: cost of buying and
+  //   selling); STT is not deductible. Losses: a short-term loss can be set off against short- or long-term gains, a
+  //   long-term loss only against long-term gains; what's left is carried forward 8 years (needs the ITR filed on time).
+  //   Surcharge and the basic-exemption shortfall (when total income is below the slab limit) are left out.
+  function tradeTax(lots, c = COSTS) {
+    const fyOf = d => { const y = +d.slice(0, 4); return +d.slice(5, 7) >= 4 ? y : y - 1; }, Y = {};
+    for (const l of lots) {
+      if (!l || !(l.qty > 0) || !(l.bp > 0) || !(l.sp > 0) || !l.sell) continue;
+      const bv = l.qty * l.bp, sv = l.qty * l.sp, fees = buyCost(bv, c) + sellCost(sv, c), stt = (bv + sv) * c.stt;
+      const days = l.buy ? (Date.parse(l.sell) - Date.parse(l.buy)) / 864e5 : 0, lt = days > 365, pre = l.sell < '2024-07-23';
+      const y = Y[fyOf(l.sell)] = Y[fyOf(l.sell)] || { fy: fyOf(l.sell), gross: 0, fees: 0, st: 0, lt: 0, stPre: 0, ltPre: 0, n: 0 };
+      const g = sv - bv - (fees - stt);                       // capital gain: charges other than STT deducted
+      y.gross += sv - bv; y.fees += fees; y.n++;
+      if (lt) { y.lt += g; if (pre) y.ltPre += g; } else { y.st += g; if (pre) y.stPre += g; }
+    }
+    let cST = 0, cLT = 0; const out = [];                     // losses carried forward (short-term ones can absorb either kind)
+    for (const y of Object.values(Y).sort((a, b) => a.fy - b.fy)) {
+      let st = y.st, lt = y.lt;
+      if (st < 0 && lt > 0) { const u = Math.min(-st, lt); lt -= u; st += u; }   // this year's short-term loss against long-term gains
+      if (lt > 0) { const u = Math.min(cLT, lt); lt -= u; cLT -= u; }
+      if (st > 0) { const u = Math.min(cST, st); st -= u; cST -= u; }
+      if (lt > 0) { const u = Math.min(cST, lt); lt -= u; cST -= u; }
+      if (st < 0) { cST += -st; st = 0; } if (lt < 0) { cLT += -lt; lt = 0; }
+      const late = y.fy >= 2024, exempt = late ? 125000 : 100000;
+      const stRate = y.st > 0 && y.stPre > 0 ? (0.15 * y.stPre + 0.20 * (y.st - y.stPre)) / y.st : late ? (y.stPre > 0 ? 0.15 : 0.20) : 0.15;
+      const ltRate = y.lt > 0 && y.ltPre > 0 ? (0.10 * y.ltPre + 0.125 * (y.lt - y.ltPre)) / y.lt : late ? (y.ltPre > 0 ? 0.10 : 0.125) : 0.10;
+      const ltTaxable = Math.max(0, lt - exempt), tax = (st * Math.min(0.2, Math.max(0.15, stRate)) + ltTaxable * Math.min(0.125, Math.max(0.10, ltRate))) * 1.04;
+      const net = y.gross - y.fees;
+      out.push({ fy: y.fy, label: y.fy + '-' + String((y.fy + 1) % 100).padStart(2, '0'), n: y.n, gross: Math.round(y.gross), fees: Math.round(y.fees), net: Math.round(net),
+        st: Math.round(y.st), lt: Math.round(y.lt), stTaxed: Math.round(st), ltTaxed: Math.round(ltTaxable), tax: Math.round(tax), after: Math.round(net - tax),
+        carry: Math.round(cST + cLT) });
+    }
+    return out;
+  }
+
+  const API = { COSTS, BROKERS, tradeTax, costsFor, brokerage, buyCost, sellCost, tripCost, maxPositions, buildPortfolio, manageDay, fillBuy, THEMES, themeOf, slLimit, trailLevel, closeExit, tradeActions, planGate, calcKelly, runMonteCarlo, calcExpectancy };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.PlanPort = API;
 })(typeof self !== 'undefined' ? self : this);

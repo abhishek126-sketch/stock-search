@@ -61,7 +61,8 @@ const testSuites = [
   'test_dmasetup.js',
   'test_plan.js',
   'test_sim.js',
-  'test_features_2_to_6.js'
+  'test_features_2_to_6.js',
+  'test_stage3.js'
 ];
 
 for (const suite of testSuites) {

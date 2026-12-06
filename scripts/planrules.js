@@ -125,7 +125,7 @@ function evaluate(d, row, x, ctx) {
   const S = { s: row.s, n: row.n, cap: row.cap, sec: row.sec || d.sector || '', ind: row.ind || d.industry || '', p: r2(p), chg: r2((p / c[n - 1] - 1) * 100),
     e20: tk(e20), e50: tk(e50), e200: tk(e200), rsi: Math.round(rsi), atr: r2(atr), atrp: r2(atrp), rs, vr: vr && r2(vr), tovCr: Math.round(tov / 1e7), mcapCr: Math.round(mcap / 1e7),
     hi52: r2(hi52), offHi: r2((p / hi52 - 1) * 100), r1m: r2(ret(c, 21) * 100), r3m: r2(r3m * 100), ext20: r2(ext20), pe: row.pe && r2(row.pe), roce: row.roce, pp: row.pp, dp: row.dp, dpA: row.dpA,
-    cdl: I.candle(bar, p), wStage, wNote, band, uc };   // shape of the signal-day candle (close location, body, wicks) — shown, and measured in the history test
+    cdl: I.candle(bar, p), wStage, wNote, band, uc, ban: row.ban || null, fno: row.band === 0 };   // shape of the signal-day candle (close location, body, wicks) — shown, and measured in the history test
   // ---- 1. hard rejects (the framework's list, plus exchange surveillance) ----
   const why = [], code = [];
   const rej = (k, t) => { code.push(k); why.push(t); };
@@ -161,6 +161,9 @@ function evaluate(d, row, x, ctx) {
   const aud = x && (x.ann || []).find(a => (a.g || []).includes('auditor') && Date.parse(a.d) > (ctx.now - 120 * 86400) * 1000);
   if (aud) warn.push(`auditor change filed ${aud.d}`);
   if (row.pe > 150) warn.push(`very expensive: P/E ${Math.round(row.pe)}`);
+  // F&O ban (NSE fo_secban.csv via nsedaily.js): futures & options open interest above 95% of the market-wide limit - heavy
+  // leveraged positioning, which tends to unwind in sharp moves (Stage 3, 7 Dec 2026)
+  if (row.ban) warn.push(`in the F&O ban for ${row.ban}: derivatives open interest is above 95% of the limit, so sharp moves are likely while it unwinds`);
   // fundamental notes from the strategy audit: shown, but they don't lower the confidence (past fundamentals aren't kept,
   // so the history test can't measure them)
   const nWarn = warn.length;
@@ -240,8 +243,12 @@ function evaluate(d, row, x, ctx) {
       prob: st ? { T1: st.p2, T2: st.p3, T3: st.p4, T4: st.p6, lose: st.lose, days: st.days, n: st.n, avgR: st.avgR } : null };
     if (band) {
       const ucRoom = plan.R > 0 ? r2((uc - plan.E) / plan.R) : null;
-      plan.band = band; plan.uc = uc; plan.ucRoom = ucRoom;
+      plan.band = band; plan.uc = uc; plan.ucRoom = ucRoom; plan.lc = r2(p * (1 - band / 100));
       if (ucRoom !== null && ucRoom < 1.5) warn.push(`only ${ucRoom.toFixed(1)}R headroom to upper circuit (+${band}% at ${inrS(uc)})`);
+      // lower circuit (Stage 3): in a 2% / 5% band a bad day can lock the stock at its lower limit with no buyers, so the stop-loss
+      // doesn't fill; with a wider band, a stop further away than one day's limit can need two or more locked sessions
+      if (band <= 5) warn.push(`±${band}% price band: a bad day can freeze it at the lower circuit (${inrS(plan.lc)}) with no buyers — the stop-loss may not fill and you could be stuck for days`);
+      else if (plan.Rpct > band) warn.push(`the stop-loss is ${plan.Rpct.toFixed(1)}% below the entry, more than one day's ${band}% limit — a fall to it can take 2+ sessions locked at the lower circuit`);
     }
   }
   // ---- 5. confidence (rule-based, 0-100) ----

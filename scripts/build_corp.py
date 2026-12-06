@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from build_data import surveillance, SURV, _latest
 OUT = os.environ.get('DATA_DIR') or os.path.join(os.path.dirname(__file__), '..', 'data'); XD = os.path.join(OUT, 'x'); CD = os.path.join(OUT, 'corp')
 MAXSEC = int(os.environ.get('MAXSEC', '1500')); STALE = 20 * 3600; T0 = time.time()
-RV = 6   # reader version: bump when the pledge / FII parsing changes, so every company is re-read on the next run
+RV = 7   # 7 = mutual-fund % added to the shareholding rows (Stage 3, 7 Dec 2026). Reader version: bump when the pledge / FII parsing changes, so every company is re-read on the next run
 H = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36',
      'Accept': 'application/json, text/plain, */*', 'Accept-Language': 'en-US,en;q=0.9', 'Referer': 'https://www.nseindia.com/'}
 OP = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -71,6 +71,7 @@ FPI_TOTAL = re.compile(r'^(Institutions)?ForeignPortfolioInvestors?Member$', re.
 FPI_PART = re.compile(r'^(Institutions)?ForeignPortfolioInvestors?Cat\w*Member$|^ForeignInstitutionalInvestors?Member$', re.I)   # "Catergory" typo exists in filings
 DII_TOTAL = re.compile(r'^(InstitutionsDomestic|DomesticInstitutions?)Member$', re.I)
 DEPOSITORY = re.compile(r'^(Institutions)?OverseasDepositor(y|ies)Member$', re.I)
+MF_TOTAL = re.compile(r'^MutualFundsOrUtiMember$', re.I)   # mutual funds (and UTI), inside the domestic institutions total
 def shp_text(url):
     return get(url, tries=2, hdr={**H, 'Accept': '*/*'}).decode('utf-8', 'ignore')
 _CNT = r'<[\w-]+:%s\b[^>]*contextRef="([^"]+)"[^>]*>\s*([-0-9.Ee]+)\s*<'
@@ -110,7 +111,7 @@ def shp_total(x):
             except ValueError: pass
     return None
 def shp_inst(x):
-    """-> (fii %, dii %) from one shareholding-pattern XBRL text (None where not found)."""
+    """-> (fii %, dii %, mutual funds %) from one shareholding-pattern XBRL text (None where not found)."""
     ctx = {}
     for cid, body in _CTX.findall(x):
         if 'typedMember' in body: continue                       # individual shareholder rows
@@ -145,7 +146,44 @@ def shp_inst(x):
     dii = pick(DII_TOTAL)
     # 0% only when the filing has no foreign category at all; otherwise leave it unknown rather than show a false 0
     if not f and dii and not any(re.search(r'foreign|portfolio', k, re.I) for k in list(vals) + list(valsM)): f = [0.0]
-    return (round(f[0] * scale, 2) if f else None, round(dii[0] * scale, 2) if dii else None)
+    mf = pick(MF_TOTAL)
+    return (round(f[0] * scale, 2) if f else None, round(dii[0] * scale, 2) if dii else None, round(mf[0] * scale, 2) if mf else None)
+def insider(rows):
+    """Promoter / director open-market trades of the last 365 days from NSE's insider-trading (PIT) disclosures ->
+    {'t': [[date, who 'P'|'D', 'B'|'S', shares, value Rs, name]] newest first (max 12), 'b90'/'s90'/'b365'/'s365': promoter
+    market buys / sells in Rs, 'n90': promoter buy filings in 90 days}. Off-market transfers, gifts, pledges and ESOPs are
+    left out: only 'Market Purchase' / 'Market Sale' show what insiders do with their own money. A promoter-group buy and
+    sell of the same number of shares on the same day is one group company passing shares to another through the exchange
+    (BAJAJFINSV, 27 Apr 2026: 20.9 lakh shares, ₹370 cr each way) - both legs are dropped; 'x' counts such transfers."""
+    now, out, T = time.time(), {'t': [], 'b90': 0.0, 's90': 0.0, 'b365': 0.0, 's365': 0.0, 'n90': 0, 'x': 0}, []
+    for r in rows:
+        if not isinstance(r, dict): continue
+        mode, cat_ = (r.get('acqMode') or '').strip().lower(), (r.get('personCategory') or '').strip().lower()
+        if mode not in ('market purchase', 'market sale') or 'equity' not in (r.get('secType') or '').lower(): continue
+        who = 'P' if cat_.startswith('promoter') else 'D' if re.search(r'director|key managerial|kmp|designated', cat_) else None
+        if not who: continue
+        day = dt(r.get('acqtoDt') or r.get('acqfromDt') or r.get('intimDt') or '')
+        if not day: continue
+        age = (now - time.mktime(time.strptime(day, '%Y-%m-%d'))) / 86400
+        if age > 365: continue
+        try: qty, val = int(float(r.get('secAcq') or 0)), float(r.get('secVal') or 0)
+        except ValueError: continue
+        if qty <= 0: continue
+        T.append([day, who, 'B' if mode == 'market purchase' else 'S', qty, round(val), (r.get('acqName') or '')[:40], age])
+    for i, a in enumerate(T):            # inter-se transfers inside the promoter group: same day, same shares, one buy + one sell
+        if a[1] != 'P' or a[2] != 'B': continue
+        j = next((j for j, b in enumerate(T) if b[1] == 'P' and b[2] == 'S' and b[0] == a[0] and b[3] == a[3]), None)
+        if j is not None: T[i][1] = T[j][1] = 'X'; out['x'] += 1
+    for day, who, bs, qty, val, name, age in T:
+        if who == 'X': continue
+        out['t'].append([day, who, bs, qty, val, name])
+        if who == 'P':
+            out['b365' if bs == 'B' else 's365'] += val
+            if age <= 90:
+                out['b90' if bs == 'B' else 's90'] += val; out['n90'] += bs == 'B'
+    out['t'].sort(key=lambda x: x[0], reverse=True); out['t'] = out['t'][:12]
+    for k in ('b90', 's90', 'b365', 's365'): out[k] = round(out[k])
+    return out
 def ld(p, dflt):
     try: return json.load(open(p))
     except Exception: return dflt
@@ -277,6 +315,7 @@ def main():
         if pledge_rows(pl) == []:                                  # SME-board companies' pledges are listed under index=sme
             ps = nse(f'corporate-pledgedata?index=sme&symbol={q}')
             if pledge_rows(ps): pl = ps
+        it = nse(f'corporates-pit?index=equities&symbol={q}')   # insider trades (SEBI PIT disclosures), ~2 years
         if an is None and sh is None and pl is None: return
         d = dict(prev[s]); d['t'] = int(time.time()); d['rv'] = RV
         if prev[s].get('rv') != RV: d.pop('inst', None)          # re-read FII/DII with the current reader
@@ -305,7 +344,7 @@ def main():
             for q in need:
                 if time.time() - T0 > MAXSEC: break
                 try:
-                    xt = shp_text(xb[q]); fv, dv = shp_inst(xt); have[q] = [q, fv, dv, shp_total(xt)]
+                    xt = shp_text(xb[q]); fv, dv, mv = shp_inst(xt); have[q] = [q, fv, dv, shp_total(xt), mv]
                     if q == max(xb): xlast = xt
                     with LK: IDIAG['parsed'] += 1; IDIAG['noFii'] += fv is None
                 except Exception as e:
@@ -313,6 +352,7 @@ def main():
                         IDIAG['fail'] += 1
                         if len(IDIAG['errs']) < 5: IDIAG['errs'].append(str(e)[:80])
             d['inst'] = sorted(have.values())[-5:]
+        if isinstance(it, dict) and isinstance(it.get('data'), list): d['ins'] = insider(it['data'])
         if pl is not None:
             try: d['pledge'] = pledge_parse(pl)
             except Exception: d['pledge'] = {'unk': 1}

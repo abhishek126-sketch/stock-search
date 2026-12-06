@@ -93,7 +93,8 @@ Object.assign(GL, {
   nim: ['NIM (net interest margin)', 'For banks: interest earned minus interest paid, as % of loans/assets.', 'A bank earns 10% on loans, pays 6% on deposits → NIM about 4% (of assets).', '>3% good for Indian banks.'],
   npa: ['NPA (non-performing assets)', 'Bank loans on which borrowers have stopped paying.', 'Loans ₹1,00,000 Cr, ₹2,500 Cr unpaid for 90+ days → gross NPA 2.5%.', 'Gross NPA below ~2% is healthy.'],
   piot: ['Piotroski F-score', 'A 0–9 checklist of profitability, leverage and efficiency improvements.', 'A company with positive profit and cash flow, rising margins, less debt and no new shares scores 8 of 9.', '7–9 strong, 0–3 weak.'],
-  altman: ['Altman Z-score', 'A formula combining profit, assets and market value to estimate bankruptcy risk.', 'Z-score 3.4 → safe zone; 1.5 → distress zone.', 'Above 3 safe, below 1.8 distressed.'],
+  altman: ['Altman Z-score', 'A formula combining working capital, retained earnings, operating profit and equity (each against assets or liabilities) to estimate bankruptcy risk. This app uses the version built for emerging markets and non-manufacturers (Z″, 1995).', 'Z″ 7.2 → safe zone; 3.9 → distress zone.', 'Above 5.85 safe, 4.35–5.85 grey zone, below 4.35 distress. Steel, power and other heavy-asset companies often sit low in normal times — compare with peers.'],
+  beneish: ['Beneish M-score', 'A formula of 8 ratios (receivables, margins, asset quality, sales growth, depreciation, overheads, accruals, debt) that resembles the accounts of companies later caught inflating their profits.', 'Receivables jumping faster than sales and profits far above cash flow → M-score −1.2 → flagged.', 'Above −1.78 = flagged: read the notes on receivables and accruals. It catches about half of manipulators and also flags some honest fast growers, so it is a prompt, not proof.'],
   // shareholding
   promoter: ['Promoter holding', 'Share of the company owned by its founders/controlling group (India).', 'Promoters hold 55 Cr of 100 Cr shares → promoter holding 55%.', '50–75% shows commitment; falling promoter stake can be a warning.'],
   insider: ['Insider holding', 'Shares held by directors, executives and promoters.', 'Directors and executives together own 3% of the shares.', 'Meaningful insider ownership aligns management with shareholders.'],
@@ -200,7 +201,7 @@ GLR.push(...[
   [/[Ww]orking capital/, 'wc'], [/\b[Ii]nventory\b/, 'inv'], [/[Rr]eceivables/, 'recv'], [/[Gg]oodwill|[Ii]ntangible/, 'goodwill'], [/[Dd]ilution/, 'dil'], [/[Ss]hares outstanding/, 'shares'],
   [/[Cc]ash flow statement|[Cc]ash flow\b/, 'cfs'], [/\b[Cc]apex\b|[Cc]apital expenditure/, 'capex'], [/[Cc]ash conversion/, 'cconv'],
   [/\b[Dd]ividends?\b(?! yield| growth)/, 'div'], [/[Pp]ayout/, 'payout'], [/[Dd]ividend growth/, 'divg'], [/[Ee]x-dividend/, 'exdiv'],
-  [/[Qq]uick ratio/, 'qr'], [/[Aa]sset turnover/, 'at'], [/[Ll]everage/, 'lev'], [/\bNIM\b/, 'nim'], [/\bNPAs?\b/, 'npa'], [/Piotroski|F-score/, 'piot'], [/Altman|Z-score/, 'altman'],
+  [/[Qq]uick ratio/, 'qr'], [/[Aa]sset turnover/, 'at'], [/[Ll]everage/, 'lev'], [/\bNIM\b/, 'nim'], [/\bNPAs?\b/, 'npa'], [/Piotroski|F-score/, 'piot'], [/Altman|Z-score/, 'altman'], [/Beneish|M-score/, 'beneish'],
   [/[Pp]romoter(?! pledge)/, 'promoter'], [/[Ii]nsider/, 'insider'], [/[Ii]nstitution/, 'inst'], [/[Ff]ree float/, 'float'], [/[Ss]hareholding/, 'shp'],
   [/[Mm]oving average|\bSMA\b|\bEMA\b/, 'ma'], [/(50|200)[- ]day/, 'ma50'], [/[Bb]ollinger/, 'boll'], [/[Oo]verbought|[Oo]versold/, 'overbought'], [/[Ss]ignal line/, 'signal'], [/\b[Tt]rend\b/, 'trend'], [/[Mm]omentum/, 'momentum'], [/[Bb]reakout/, 'breakout'],
   [/[Ss]tandard deviation|\bsd\b/, 'sd'], [/[Ss]harpe/, 'sharpe'], [/\bATR\b/, 'atr'], [/[Ii]ntraday/, 'intraday'],

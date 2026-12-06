@@ -63,13 +63,20 @@ function scoreRows() {
 }
 // pro = minimum promoter holding %, pl = maximum pledge % ('' any, '0' none), proUp = promoter stake not cut by 1+ pt in a year
 // fiiT = FII holding trend over ~1 year: '' any, 'inc' (+0.5 pt or more), 'dec' (−0.5 pt or more), 'flat'
-const SCDEF = { mk: 'IN', cap: 'All', sec: '', min: {}, sort: ['ov', -1], q: '', pro: 0, pl: '', proUp: false, fiiT: '', fv: '', strongOnly: false, dd: '', ddY: 3 };
+const SCDEF = { mk: 'IN', cap: 'All', sec: '', min: {}, sort: ['ov', -1], q: '', pro: 0, pl: '', proUp: false, fiiT: '', fv: '', strongOnly: false, dd: '', ddY: 3, sm: '', hc: '', peH: '' };
 // 📉 fall from peak (24 Nov 2026): dd = '' any | minimum % below the highest close of the last ddY years (1–5). Peaks come from
 // summary rows pk = [1y, 2y, 3y, 4y, 5y] (build_data.py peaks(): a one-day spike doesn't count), hy = years of price history.
 const DD_OPTS = [['', 'Fall from peak: any'], ...[10, 20, 30, 40, 50, 60, 70, 80, 90].map(v => [String(v), '≥ ' + v + '% below peak'])], DDY_OPTS = [1, 2, 3, 4, 5];
 // 💎 fair value (value.json via alerts.js loadValue): fv = '' any | '0' at or below fair value | '10' / '20' / '30' that % below; strongOnly = the value-alert strong list
 const FV_OPTS = [['', 'Fair value: any'], ['0', 'At or below fair value'], ['10', '≥ 10% below fair value'], ['20', '≥ 20% below fair value'], ['30', '≥ 30% below fair value']];
 const FII_OPTS = [['', 'FII trend: any'], ['inc', 'FII increasing ▲'], ['dec', 'FII decreasing ▼'], ['flat', 'FII flat']];
+// Stage 3 (7 Dec 2026). sm = smart money: 'mf' mutual funds raised their stake ≥ 0.25 pt last quarter, 'pb' promoters were net
+// buyers on the open market in 90 days, 'any' either. hc = health checks from value.json k (checks.js): 'ok' no distress (Altman)
+// and no manipulation flag (Beneish), 'strong' that plus Piotroski ≥ 7. peH = P/E within the cheapest 25% / 10% of its own 5 years.
+const SM_OPTS = [['', 'Smart money: any'], ['any', 'Mutual funds or promoters buying'], ['mf', 'Mutual funds raised stake'], ['pb', 'Promoters bought (90 days)']];
+const HC_OPTS = [['', 'Health checks: any'], ['ok', 'No distress / manipulation flag'], ['strong', 'Flag-free + Piotroski ≥ 7']];
+const PEH_OPTS = [['', 'P/E vs own history: any'], ['25', 'P/E in its cheapest 25%'], ['10', 'P/E in its cheapest 10%']];
+const smOk = (r, m) => { const mf = isNum(r.mfCh) && r.mfCh >= 0.25, pb = (r.pB90 || 0) > Math.max(1e6, 2 * (r.pS90 || 0)); return m === 'mf' ? mf : m === 'pb' ? pb : mf || pb; };
 const fiiTrend = r => !isNum(r.fiiCh) ? '' : r.fiiCh >= 0.5 ? 'inc' : r.fiiCh <= -0.5 ? 'dec' : 'flat';
 let SCF = Object.assign({}, SCDEF, LS.get('scf', {})), SCN = 50;
 const SCPRESETS = [
@@ -81,7 +88,9 @@ const SCPRESETS = [
   ['🚀 Momentum', { m: 80, c: 55 }, ['m', -1]],
   ['🛡️ Promoter-backed', { q: 50 }, ['proV', -1], { pro: 50, pl: '5', proUp: true }, 'IN'],
   ['🌍 FIIs buying', { q: 50 }, ['fiiCh', -1], { fiiT: 'inc' }, 'IN'],
-  ['💎 Near fair value', {}, ['mos', -1], { fv: '0', strongOnly: true }, 'IN']];
+  ['💎 Near fair value', {}, ['mos', -1], { fv: '0', strongOnly: true }, 'IN'],
+  ['🧠 Smart money', { q: 50 }, ['mfCh', -1], { sm: 'any', hc: 'ok' }, 'IN'],
+  ['🩺 Cheap vs own past', { q: 50 }, ['peP', 1], { peH: '25', hc: 'ok' }, 'IN']];
 const PRO_OPTS = [0, 25, 40, 50, 60, 70, 75], PL_OPTS = [['', 'Pledge: any'], ['0', 'Pledge: none'], ['5', 'Pledge ≤ 5%'], ['10', 'Pledge ≤ 10%'], ['25', 'Pledge ≤ 25%']];
 // which scores rest on which doubtful field (for red marking in the table)
 const SC_USES = { pe: ['v', 'l', 'ov'], pb: ['v', 'ov'], r1y: ['m', 'c', 'ov'], roe: ['q', 'ov'], p: ['v', 'l', 'm', 'ov'] };
@@ -121,7 +130,7 @@ async function renderScores(box) {
   const act = Object.entries(SCF.min).filter(([, v]) => v > 0);
   rows = rows.filter(r => act.every(([k, v]) => isNum(r[k]) && r[k] >= v));
   // promoter holding & pledge filters (India only; stocks without the data are left out when a filter is set)
-  const india = mk === 'IN', nPro = india ? (SCF.pro > 0) + (SCF.pl !== '') + !!SCF.proUp + !!SCF.fiiT + (SCF.fv !== '') + !!SCF.strongOnly : 0;
+  const india = mk === 'IN', nPro = india ? (SCF.pro > 0) + (SCF.pl !== '') + !!SCF.proUp + !!SCF.fiiT + (SCF.fv !== '') + !!SCF.strongOnly + !!SCF.sm + !!SCF.hc + !!SCF.peH : 0;
   const nFii = india ? inMk.filter(r => isNum(r.fiiCh)).length : 0;
   if (india) {
     if (SCF.fiiT) rows = rows.filter(r => fiiTrend(r) === SCF.fiiT);
@@ -134,6 +143,11 @@ async function renderScores(box) {
       r.fvV = f ? f[0] : undefined; r.strong = f ? f[4] : 0; r.mos = f && isNum(px) ? (1 - px / f[0]) * 100 : undefined; }
     if (SCF.strongOnly) rows = rows.filter(r => r.strong);
     if (SCF.fv !== '') rows = rows.filter(r => isNum(r.mos) && r.mos >= +SCF.fv);
+    // health checks and own-history P/E (value.json k: [Piotroski, Altman Z'', Beneish M, P/E percentile, P/B percentile])
+    if (VALUE && VALUE.k) for (const r of inMk) { const k = VALUE.k[r.s]; r.pf = k ? k[0] : undefined; r.az = k ? k[1] : undefined; r.bm = k ? k[2] : undefined; r.peP = k ? k[3] : undefined; }
+    if (SCF.sm) rows = rows.filter(r => smOk(r, SCF.sm));
+    if (SCF.hc) rows = rows.filter(r => !(isNum(r.az) && r.az < 4.35) && !(isNum(r.bm) && r.bm > -1.78) && (SCF.hc !== 'strong' || (isNum(r.pf) && r.pf >= 7)) && (isNum(r.pf) || isNum(r.az)));
+    if (SCF.peH) rows = rows.filter(r => isNum(r.peP) && r.peP <= +SCF.peH);
   }
   // fall from the highest close of the chosen span, on the latest price (live quote in market hours, else the close)
   const dY = DDY_OPTS.includes(+SCF.ddY) ? +SCF.ddY : 3, nPk = inMk.filter(r => Array.isArray(r.pk)).length, ddFrom = new Date(Date.now() - dY * 365.25 * 864e5).toISOString().slice(0, 10);
@@ -162,8 +176,13 @@ async function renderScores(box) {
   <label class="mut" style="font-size:13px;display:flex;align-items:center;gap:4px"><input type="checkbox" id="scup" ${SCF.proUp ? 'checked' : ''}> Promoter stake not cut (by 1+ pt in a year)</label></div>
   <div class="scbar"><select id="scfv" aria-label="Price vs fair value">${FV_OPTS.map(([v, l]) => `<option value="${v}" ${SCF.fv === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
   <label class="mut" style="font-size:13px;display:flex;align-items:center;gap:4px" title="${esc((typeof VALUE !== 'undefined' && VALUE && VALUE.rule) || '')}"><input type="checkbox" id="scstr" ${SCF.strongOnly ? 'checked' : ''}> Fundamentally strong only</label>
+  <select id="scsm" aria-label="Smart money">${SM_OPTS.map(([v, l]) => `<option value="${v}" ${SCF.sm === v ? 'selected' : ''}>${l}</option>`).join('')}</select>${sgq('smartmoney')}
+  <select id="schc" aria-label="Fraud and distress checks">${HC_OPTS.map(([v, l]) => `<option value="${v}" ${SCF.hc === v ? 'selected' : ''}>${l}</option>`).join('')}</select>${sgq('beneish')}
+  <select id="scpeh" aria-label="P/E against its own history">${PEH_OPTS.map(([v, l]) => `<option value="${v}" ${SCF.peH === v ? 'selected' : ''}>${l}</option>`).join('')}</select>${sgq('pehist')}
   ${typeof scanDialog === 'function' && (SCF.fv !== '' || SCF.strongOnly) ? `<button class="btn sec" id="scScan" style="padding:4px 10px">💎 Notify me when a new stock joins</button>` : ''}</div>
   ${(SCF.fv !== '' || SCF.strongOnly) && typeof VALUE !== 'undefined' && VALUE && VALUE.rule ? `<p class="mut" style="margin:4px 0;font-size:12px">Fair value = median of the stock page's valuation methods (DCF, Graham number and growth formula, sector P/E, earnings power, dividends, justified P/B) at default assumptions, recalculated nightly. Strong = ${esc(VALUE.rule)}. A fair value is an estimate — check the 💡 Intrinsic value section before acting.</p>` : ''}
+  ${SCF.sm && inMk.filter(r => isNum(r.mfCh) || r.pB90 != null).length < 200 ? `<p class="mut" style="margin:4px 0">Mutual-fund holdings and insider trades are read from each company's exchange filings and fill in over the next few days.</p>` : ''}
+  ${(SCF.hc || SCF.peH) && !(VALUE && VALUE.k) ? `<p class="mut" style="margin:4px 0">The health checks and own-history P/E arrive with tonight's data refresh.</p>` : ''}
   ${SCF.fiiT && nFii < 200 ? `<p class="mut" style="margin:4px 0">FII trend is available for ${nFii.toLocaleString()} stocks so far — it is read from each company's quarterly shareholding filing and fills in over the next few days.</p>` : ''}
   ${plSus && SCF.pl !== '' ? `<p class="doubt" style="text-decoration:none;margin:4px 0">⚠ Pledge data is uncertain right now: NSE returned "no pledge" for every company in the latest update, so the pledge filter may let pledged companies through.</p>` : ''}` : ''}
   <div class="scbar"><select id="scdd" aria-label="Fall from peak">${DD_OPTS.map(([v, l]) => `<option value="${v}" ${SCF.dd === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -186,7 +205,7 @@ async function renderScores(box) {
   box.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => {
     if (b.dataset.sp === 'reset') SCF = Object.assign({}, SCDEF, { mk: SCF.mk, min: {} });
     else { const p = SCPRESETS[+b.dataset.sp]; SCF.min = Object.fromEntries(Object.entries(p[1]).filter(([, v]) => v > 0)); SCF.sort = p[2];
-      Object.assign(SCF, { pro: 0, pl: '', proUp: false, fiiT: '', fv: '', strongOnly: false, dd: '' }, p[3] || {}); if (p[4]) SCF.mk = p[4]; }
+      Object.assign(SCF, { pro: 0, pl: '', proUp: false, fiiT: '', fv: '', strongOnly: false, dd: '', sm: '', hc: '', peH: '' }, p[3] || {}); if (p[4]) SCF.mk = p[4]; }
     SCN = 50; scSave(); rerender();
   });
   box.querySelectorAll('[data-ss]').forEach(t => t.onclick = () => { const k = t.dataset.ss; SCF.sort = [k, SCF.sort[0] === k ? -SCF.sort[1] : (k === 'n' || k === 'pe' || k === 'plV' ? 1 : -1)]; scSave(); rerender(); });
@@ -202,6 +221,9 @@ async function renderScores(box) {
   const su = box.querySelector('#scup'); if (su) su.onchange = () => { SCF.proUp = su.checked; keep(); };
   const sf = box.querySelector('#scfii'); if (sf) sf.onchange = () => { SCF.fiiT = sf.value; keep(); };
   const sv = box.querySelector('#scfv'); if (sv) sv.onchange = () => { SCF.fv = sv.value; if (sv.value !== '' && SCF.sort[0] !== 'mos') SCF.sort = ['mos', -1]; keep(); };
+  const ssm = box.querySelector('#scsm'); if (ssm) ssm.onchange = () => { SCF.sm = ssm.value; keep(); };
+  const shc = box.querySelector('#schc'); if (shc) shc.onchange = () => { SCF.hc = shc.value; keep(); };
+  const sph = box.querySelector('#scpeh'); if (sph) sph.onchange = () => { SCF.peH = sph.value; if (sph.value && SCF.sort[0] !== 'peP') SCF.sort = ['peP', 1]; keep(); };
   const sdd = box.querySelector('#scdd'); if (sdd) sdd.onchange = () => { SCF.dd = sdd.value; if (sdd.value !== '' && SCF.sort[0] !== 'ddV') SCF.sort = ['ddV', -1]; keep(); };
   const sdy = box.querySelector('#scddy'); if (sdy) sdy.onchange = () => { SCF.ddY = +sdy.value; keep(); };
   const st = box.querySelector('#scstr'); if (st) st.onchange = () => { SCF.strongOnly = st.checked; keep(); };
