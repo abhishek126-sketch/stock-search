@@ -344,7 +344,9 @@ def apply_exchange_close(docs, ex):
         exb = [t_bar, round(xo, 2), round(max(xh, close), 2), round(min(xl, close), 2), round(close, 2), int(xv)] if xo and xh and xl and xv is not None and 0 < xl <= xh else None
         if oh and dt.datetime.fromtimestamp(oh[-1][0], ist).date() == day:
             b = oh[-1]
-            if exb and (not b[5] or b[2] == b[3]): oh[-1] = [b[0]] + exb[1:]; d.pop('ohlcPartial', None)
+            # the exchange file is the official candle, so it wins over Yahoo's even when Yahoo's looks complete
+            # (COMSYN 4 Dec 2026: Yahoo volume 99,173 vs NSE's 119,173 - a 20,000-share trade missing)
+            if exb: oh[-1] = [b[0]] + exb[1:]; d.pop('ohlcPartial', None)
             else: oh[-1] = [b[0], b[1], round(max(b[2], close), 2), round(min(b[3], close), 2), round(close, 2), b[5]]
         elif oh and dt.datetime.fromtimestamp(oh[-1][0], ist).date() < day:
             if exb: oh.append(exb); d.pop('ohlcPartial', None)
