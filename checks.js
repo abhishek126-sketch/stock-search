@@ -34,7 +34,8 @@ function piotroski(d) {
   t('Cash from operations positive', isNum(a.cfo) ? a.cfo > 0 : null, isNum(a.cfo) ? 'operating cash flow ' + (a.cfo > 0 ? 'positive' : 'negative') : 'not available');
   t('Return on assets rising', roa(a) != null && roa(b) != null ? roa(a) > roa(b) : null, roa(a) != null && roa(b) != null ? `${pc(roa(b))} → ${pc(roa(a))}` : 'not available');
   t('Cash flow above profit', isNum(a.cfo) && isNum(a.ni) ? a.cfo > a.ni : null, 'profits backed by cash, not accounting accruals');
-  t('Debt falling (vs assets)', lev(a) != null && lev(b) != null ? lev(a) <= lev(b) : null, lev(a) != null && lev(b) != null ? `${pc(lev(b))} → ${pc(lev(a))} of assets` : 'not available');
+  // a practically debt-free company (long-term debt under 1% of assets) passes: 0.0% → 0.1% is noise, not new borrowing (ITC, 7 Dec 2026)
+  t('Debt falling (vs assets)', lev(a) != null && lev(b) != null ? lev(a) <= lev(b) || lev(a) < 0.01 : null, lev(a) != null && lev(b) != null ? `${pc(lev(b))} → ${pc(lev(a))} of assets` : 'not available');
   t('Liquidity improving', cr(a) != null && cr(b) != null ? cr(a) > cr(b) : null, cr(a) != null && cr(b) != null ? `current ratio ${cr(b).toFixed(2)} → ${cr(a).toFixed(2)}` : 'not available');
   t('No new shares issued', a.sh > 0 && b.sh > 0 ? a.sh <= b.sh * 1.01 : null, a.sh > 0 && b.sh > 0 ? `shares ${a.sh > b.sh * 1.01 ? 'up' : 'not up'} ${((a.sh / b.sh - 1) * 100).toFixed(1)}%` : 'share count not available');
   t('Gross margin rising', gm(a) != null && gm(b) != null ? gm(a) > gm(b) : null, gm(a) != null && gm(b) != null ? `${pc(gm(b))} → ${pc(gm(a))}` : 'not available');
@@ -133,7 +134,7 @@ async function showHealth() {
       <p class="mut" style="font-size:13px;margin:4px 0">${esc(c.why)}</p>
       <div class="tw"><table class="pt" style="font-size:13px"><tr><th style="text-align:left">Stock</th><th style="text-align:left">What looks wrong</th></tr>${c.s.map(([s, d]) => `<tr><td style="text-align:left">${sym(s)}</td><td style="text-align:left">${esc(d)}</td></tr>`).join('')}</table></div>
       ${c.n > c.s.length ? `<p class="mut" style="font-size:12px">…and ${c.n - c.s.length} more.</p>` : ''}</details>`).join('') : '<p class="up"><b>✔ No suspicious figures found.</b></p>'}`;
-  v.innerHTML = `<div class="card"><a href="#" id="hback" class="mut">← Back</a><h2 style="margin-top:6px">🩺 Data health${typeof gq === 'function' ? gq('datahealth') : ''}</h2>${body}
+  v.innerHTML = `<div class="card nogq"><a href="#" id="hback" class="mut">← Back</a><h2 style="margin-top:6px">🩺 Data health${typeof gq === 'function' ? gq('datahealth') : ''}</h2>${body}
     <p class="src">Built every evening by the app's own checks on its own data (exchange filings and Yahoo Finance).</p></div>`;
   $('#hback').onclick = e => { e.preventDefault(); history.length > 1 ? history.back() : goHome(); };
   window.scrollTo(0, 0);

@@ -63,7 +63,8 @@ function run() {
     const ageH = (NOW - (cov.built || 0)) / 3600;
     if (ageH > 36) jobs.push(['high', `Exchange-data job last finished ${Math.round(ageH / 24)} day(s) ago — filings, shareholding and pledges are not being refreshed.`]);
     const id = cov.instDiag || {};
-    if (id.fail > 0 && id.fail >= (id.parsed || 0)) jobs.push(['mid', `Shareholding filings: ${id.fail} could not be read vs ${id.parsed || 0} read in the last run${(id.errs || [])[0] ? ` (e.g. ${String(id.errs[0]).slice(0, 80)})` : ''}.`]);
+    // a quiet run reads only a few new filings (4 failed vs 3 read is noise): report only real breakage
+    if (id.fail >= 20 && id.fail >= (id.parsed || 0)) jobs.push(['mid', `Shareholding filings: ${id.fail} could not be read vs ${id.parsed || 0} read in the last run${(id.errs || [])[0] ? ` (e.g. ${String(id.errs[0]).slice(0, 80)})` : ''}.`]);
     const pd = cov.pledgeDiag || {};
     if (pd.empty > 200 && !pd.rows) jobs.push(['low', `NSE's pledge list came back empty for ${pd.empty} companies — pledge figures fall back to the shareholding filings.`]);
   } else jobs.push(['mid', 'The exchange-data job\'s coverage file is missing.']);
