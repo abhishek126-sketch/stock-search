@@ -353,7 +353,7 @@ function fullReport(d, k, A) {
    <li><b>News:</b> ${d.news ? `Google News RSS, ${dt(d.news.asOf)}` : 'not available'}.</li>
    <li><b>Sector/peer medians & relative strength:</b> this app's snapshot of ${R.india ? 'NIFTY 500' : 'S&P 500'} stocks, ${sumAsOf()}.</li></ul>
    <h3>Missing for this stock</h3><p>${conf.missing.length ? conf.missing.join(', ') : 'none of the tracked fields'}.</p>
-   <h3>Never available from these free sources</h3><p class="mut">Promoter pledge, segment/customer/geographic split, management guidance and concall commentary, NPAs/capital adequacy for banks, 10-year statement history, auditor remarks, related-party transactions. Check annual reports, exchange filings and Screener/Moneycontrol.</p>`));
+   <h3>Never available from these free sources</h3><p class="mut">Segment/customer/geographic split, management guidance and concall commentary, NPAs/capital adequacy for banks, 10-year statement history, auditor remarks, related-party transactions. Check annual reports, exchange filings and Screener/Moneycontrol.</p>`));
   // 25 Conflicts
   const cf = [], hi = s => isNum(s) && s >= 60, lo = s => isNum(s) && s < 40, an = d.analyst;
   if ((hi(R.graham.score) || (isNum(R.mos) && R.mos > 0.2)) && lo(R.tech.score)) cf.push(`<b>Value vs trend:</b> looks cheap (Graham ${sv(R.graham.score)}${isNum(R.mos) ? ', margin of safety ' + Math.round(R.mos * 100) + '%' : ''}) but technicals are weak (${sv(R.tech.score)}) — the market may be pricing in a problem, or it is a value opportunity before a turn.`);

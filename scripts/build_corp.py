@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from build_data import surveillance, SURV, _latest
 OUT = os.environ.get('DATA_DIR') or os.path.join(os.path.dirname(__file__), '..', 'data'); XD = os.path.join(OUT, 'x'); CD = os.path.join(OUT, 'corp')
 MAXSEC = int(os.environ.get('MAXSEC', '1500')); STALE = 20 * 3600; T0 = time.time()
-RV = 5   # reader version: bump when the pledge / FII parsing changes, so every company is re-read on the next run
+RV = 6   # reader version: bump when the pledge / FII parsing changes, so every company is re-read on the next run
 H = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36',
      'Accept': 'application/json, text/plain, */*', 'Accept-Language': 'en-US,en;q=0.9', 'Referer': 'https://www.nseindia.com/'}
 OP = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -62,7 +62,11 @@ _MEM = re.compile(r'explicitMember[^>]*>\s*([^<\s]+)\s*<')
 _PCT = re.compile(r'<[\w-]+:ShareholdingAsAPercentageOfTotalNumberOfShares\b[^>]*contextRef="([^"]+)"[^>]*>\s*([-0-9.Ee]+)\s*<')
 # exact category names (anchored): "OtherInstitutionsForeignMember" / "OtherInstitutionsDomesticMember" are small sub-rows,
 # not the totals — matching them gave Reliance / TCS a false FII of 0 (checked against Screener, 9 Nov 2026)
-FII_TOTAL = re.compile(r'^(InstitutionsForeign|ForeignInstitutions?)Member$', re.I)
+# "ForeignInstitutionsMember" is NOT the public FII total: it is the PROMOTER's foreign-institution row (Table II A2),
+# filed before the promoter total. Matching it made FII = promoter for foreign-promoter companies (POWERINDIA 71.31,
+# RBLBANK 59.88 after Emirates NBD became promoter, IGIL, SUNDROP, MANIPALHOS; checked in their filings 7 Dec 2026).
+# The public total is "InstitutionsForeignMember"; shp_inst() also ignores every row before the promoter total.
+FII_TOTAL = re.compile(r'^InstitutionsForeignMember$', re.I)
 FPI_TOTAL = re.compile(r'^(Institutions)?ForeignPortfolioInvestors?Member$', re.I)
 FPI_PART = re.compile(r'^(Institutions)?ForeignPortfolioInvestors?Cat\w*Member$|^ForeignInstitutionalInvestors?Member$', re.I)   # "Catergory" typo exists in filings
 DII_TOTAL = re.compile(r'^(InstitutionsDomestic|DomesticInstitutions?)Member$', re.I)
@@ -113,11 +117,14 @@ def shp_inst(x):
         m = [s.split(':')[-1] for s in _MEM.findall(body)]
         if m: ctx[cid] = m
     vals, valsM = {}, {}                                         # single-category contexts first; multi-member as fallback
-    for cid, v in _PCT.findall(x):
+    pos, ppos = {}, None                                         # order of each category in the filing; promoter total's
+    for i, (cid, v) in enumerate(_PCT.findall(x)):
         if cid not in ctx: continue
         try: fv = float(v)
         except ValueError: continue
-        if len(ctx[cid]) == 1: vals.setdefault(ctx[cid][0], fv)
+        if len(ctx[cid]) == 1:
+            vals.setdefault(ctx[cid][0], fv); pos.setdefault(ctx[cid][0], i)
+            if ppos is None and ctx[cid][0] == 'ShareholdingOfPromoterAndPromoterGroupMember': ppos = i
         else:
             for m_ in ctx[cid]: valsM.setdefault(m_, fv)
     if not vals and not valsM: raise ValueError('no shareholding % facts')
@@ -127,7 +134,10 @@ def shp_inst(x):
         if len(IDIAG['members']) < 60:
             for k in list(vals) + ['(multi) ' + k for k in valsM if k not in vals]:
                 if re.search(r'foreign|institution|portfolio|fii|fpi', k, re.I) and k not in IDIAG['members']: IDIAG['members'].append(k)
-    pick = lambda rx: [v for k, v in vals.items() if rx.search(k)] or [v for k, v in valsM.items() if rx.search(k)]
+    # public categories only: the promoter table (its foreign institutions / foreign portfolio investor rows - the 2020
+    # format has a promoter "ForeignPortfolioInvestorMember" too) comes before the promoter total, the public table after
+    pub = lambda k: ppos is None or pos.get(k, -1) > ppos
+    pick = lambda rx: [v for k, v in vals.items() if rx.search(k) and pub(k)] or [v for k, v in valsM.items() if rx.search(k)]
     f = pick(FII_TOTAL) or pick(FPI_TOTAL) or ([sum(pick(FPI_PART))] if pick(FPI_PART) else [])
     # ADR/GDR holders ("Overseas Depositories") sit inside the foreign-institutions total; Screener leaves them out
     # (ICICIBANK Sep 2026: 50.44 total - 15.76 ADR = 34.68 = Screener), so do the same
@@ -342,5 +352,17 @@ def main():
         n['files'] += 1; n['ann'] += bool(d.get('ann')); n['deals'] += bool(d['deals']); n['prom'] += bool(d.get('prom')); n['pledge'] += bool(d.get('pledge') and isinstance(d['pledge'].get('pp'), (int, float)) and d['pledge']['pp'] > 0); n['pledgeNone'] = n.get('pledgeNone', 0) + bool(d.get('pledge') and d['pledge'].get('none')); n['pledgeUnk'] = n.get('pledgeUnk', 0) + bool(d.get('pledge') and d['pledge'].get('unk')); n['surv'] += bool(d['surv'])
     cov = {'built': int(time.time()), **n, 'nseFresh': sum(1 for s in syms if s.endswith('.NS') and time.time() - prev[s].get('t', 0) < 2 * 86400), 'nse': sum(1 for s in syms if s.endswith('.NS')), 'bse': sum(1 for s in syms if s.endswith('.BO')), 'elapsed': int(time.time() - T0), 'pledgeDiag': PDIAG, 'instDiag': IDIAG,
            'fii': sum(1 for s in syms if any(q[1] is not None for q in (prev[s].get('inst') or [])))}
+    # FII sanity check (7 Dec 2026, after FII = promoter for foreign-promoter companies): latest-quarter FII equal to the
+    # promoter %, or promoters + FIIs + DIIs over 100%, means a promoter row was read as FII again. Listed in the run log
+    # and in coverage.json 'fiiCheck' (expected: empty).
+    bad = []
+    for s in syms:
+        iq = [r for r in (prev[s].get('inst') or []) if isinstance(r, list) and len(r) > 2]; pq = dict((r[0], r[1]) for r in (prev[s].get('prom') or []) if isinstance(r, list) and len(r) > 1)
+        if not iq or iq[-1][0] not in pq: continue
+        q, f, di, p = iq[-1][0], iq[-1][1], iq[-1][2], pq[iq[-1][0]]
+        if not all(isinstance(v, (int, float)) for v in (f, p)) or p <= 0: continue
+        if abs(f - p) < 0.02 or f + p + (di if isinstance(di, (int, float)) else 0) > 100.5: bad.append('%s %s pro %.2f fii %.2f' % (s, q, p, f))
+    cov['fiiCheck'] = bad[:50]; cov['fiiCheckN'] = len(bad)
+    print('FII check (promoter read as FII?):', len(bad), 'stocks' + (': ' + '; '.join(bad[:20]) if bad else ' - OK'))
     json.dump(cov, open(os.path.join(CD, 'coverage.json'), 'w')); print('coverage', cov)
 if __name__ == '__main__': main()

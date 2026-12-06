@@ -378,8 +378,6 @@ def nse_fin(d, s):
     shs = [r for r in (xd.get('inst') or []) if isinstance(r, list) and len(r) > 3 and isinstance(r[3], (int, float)) and r[3] > 0]
     if shs and time.time() - time.mktime(time.strptime(shs[-1][0], '%Y-%m-%d')) < 210 * 86400: d['sharesNSE'] = [shs[-1][0], shs[-1][3]]
     else: d.pop('sharesNSE', None)
-    q = good_quarters([list(r) for r in (pr.get('q') or []) if isinstance(r, list) and len(r) >= 4])
-    a = [list(r) for r in (pr.get('fy') or []) if isinstance(r, list) and len(r) >= 4][-4:]   # last 4 years, as Yahoo gives (growth = 3-year rate)
     # EPS on today's share count: a filing's EPS can be off from profit ÷ shares (bonus / split / new shares not yet in it,
     # or a unit slip — e.g. JNKINDIA ×2, CEATLTD ×4, JSWDULUX ×10 on 10 Nov 2026), which made the P/E far too low.
     # Shares now = Yahoo market cap ÷ the price on that date. When a period's filed EPS implies a share count more than
@@ -388,10 +386,15 @@ def nse_fin(d, s):
     if not sh and mc and mc[1] and d.get('hist'):
         pa = price_at(d['hist'], time.mktime(time.strptime(mc[0], '%Y-%m-%d')) + 86400)
         if pa: sh = mc[1] / pa
-    # Only when the latest quarter itself is off: older periods were already put on the latest filing's share count by
-    # results.js, so a genuine share issue years ago is left as filed.
+    q = [list(r) for r in (pr.get('q') or []) if isinstance(r, list) and len(r) >= 4]
+    a = [list(r) for r in (pr.get('fy') or []) if isinstance(r, list) and len(r) >= 4]
+    nunit = fix_units(q, sh) + fix_units(a, sh)              # before good_quarters(), which would drop such a quarter
+    q, a = good_quarters(q), a[-4:]                           # last 4 years, as Yahoo gives (growth = 3-year rate)
+    # Only when the latest quarter itself is off (or a period was just rescaled - its EPS slip moved the older EPS too):
+    # older periods were already put on the latest filing's share count by results.js, so a genuine share issue years
+    # ago is left as filed.
     nadj, off = 0, lambda r: isinstance(r[1], (int, float)) and r[1] != 0 and isinstance(r[3], (int, float)) and not (abs(r[3]) >= 0.05 and 0.8 <= (r[1] / r[3]) / sh <= 1.25)
-    if sh and sh > 0 and q and off(q[-1]):
+    if sh and sh > 0 and q and (off(q[-1]) or nunit):
         for r in q + a:
             np_, e = r[1], r[3]
             if isinstance(np_, (int, float)) and isinstance(e, (int, float)) and np_ != 0:
@@ -406,13 +409,44 @@ def nse_fin(d, s):
     # replaces Yahoo's figure on the same year-end dates (ROE) - Yahoo's bank equity includes minority holders of
     # subsidiaries (HDFCBANK Mar-2026 8.17 lakh Cr vs 5.82 filed; ROE 8.9% vs Screener 13.6%) - and the latest one
     # gives book value for P/B in metrics(). Only dates Yahoo already has, so ROCE / D/E keep matching year-ends.
-    eqr = [r for r in (pr.get('eq') or []) if isinstance(r, list) and len(r) == 2 and isinstance(r[1], (int, float)) and r[1] > 0]
+    eqr = [list(r) for r in (pr.get('eq') or []) if isinstance(r, list) and len(r) == 2 and isinstance(r[1], (int, float)) and r[1] > 0]
+    nunit += fix_units(eqr, None, col=1)
     if eqr:
         d['eqNSE'] = eqr[-1]; fe = dict(eqr); ye = series(f, 'annualStockholdersEquity')
         if ye and any(t in fe for t, _ in ye): f['annualStockholdersEquity'] = [[t, fe.get(t, v)] for t, v in ye]; used.append('annualStockholdersEquity')
     else: d.pop('eqNSE', None)
-    if used: d['fundNSE'] = {'b': pr.get('b'), 'qe': pr.get('qe'), 'keys': used, **({'epsSh': nadj} if nadj else {})}
+    if used: d['fundNSE'] = {'b': pr.get('b'), 'qe': pr.get('qe'), 'keys': used, **({'epsSh': nadj} if nadj else {}), **({'unit': nunit} if nunit else {})}
     else: d.pop('fundNSE', None)
+
+def fix_units(rows, sh, col=2):
+    """Filings read at the wrong unit: COROMANDEL's FY2026 results came out at 1/100 (profit ₹19.56 Cr, sales ₹315 Cr,
+    equity ₹126 Cr instead of ₹1,956 / ₹31,480 / ₹12,558 Cr; the March quarter worked out from it too: sales ₹60 Cr vs
+    ~₹8,000 Cr), so EPS, P/E, ROE and growth were wrong or missing (7 Dec 2026). Margins looked normal, so the misread
+    checks missed it. A period whose figure in column `col` (sales; equity for [date, equity] rows) is under 1/30 of the
+    company's other periods, but lands among them (1/3x - 3x of their median) at x100 / x1,000 / x1,00,000, is rescaled
+    with its profit. With a share count, the period's EPS (filed or worked out) must agree with rescaled profit ÷ shares
+    within 25% - a real collapse in sales doesn't pass that. -> number of periods rescaled"""
+    n = 0
+    for r in rows:
+        v = r[col] if len(r) > col else None
+        if not isinstance(v, (int, float)) or v <= 0: continue
+        oth = sorted(x[col] for x in rows if x is not r and len(x) > col and isinstance(x[col], (int, float)) and x[col] > 0)
+        if len(oth) < 3: continue
+        m = oth[len(oth) // 2]
+        if v >= m / 30: continue
+        w = 3 if col == 2 else 2                                 # equity moves slowly: tighter band
+        fs = [f for f in (100, 1000, 100000) if m / w <= v * f <= w * m]
+        if not fs: continue
+        f = min(fs, key=lambda f: abs(math.log(v * f / m)))
+        if col == 2:                                             # profit / sales: only with an EPS to confirm it (ASTRON's
+            if not sh or sh <= 0: continue                       # sales really collapsed - no share count, no rescale)
+            np_ = r[1] * f if isinstance(r[1], (int, float)) else None
+            es = [e for e in r[3:5] if isinstance(e, (int, float)) and abs(e) >= 0.05]
+            if not np_ or not any(0.75 <= (np_ / sh) / e <= 1.25 for e in es): continue
+        for c in ((1, 2) if col == 2 else (col,)):
+            if isinstance(r[c], (int, float)): r[c] = r[c] * f
+        n += 1
+    return n
 
 def good_quarters(q):
     """Drops quarters whose sales are far out of line with the company's other quarters — a misread filing (HATSUN
@@ -432,7 +466,15 @@ def promoter_fields(s, pr):
     if not s.endswith(('.NS', '.BO')): return o
     try: x = json.load(open(os.path.join(OUT, 'x', s + '.json')))
     except Exception: x = {}
+    # NSE stopped listing some companies' shareholding filings: ABBOTINDIA and MCX end at Dec 2018 in NSE's list (7 Dec
+    # 2026), so a 2018 promoter % and FII 0% were shown as today's. Older than ~9 months (2 missed quarters) -> not used;
+    # shpOld = the last quarter NSE has. Yahoo's insider % stands in for the promoter holding.
+    def old(q):
+        try: return time.time() - time.mktime(time.strptime(str(q)[:10], '%Y-%m-%d')) > 270 * 86400
+        except ValueError: return True
     p = x.get('prom') or []
+    if p and old(p[-1][0]): o['shpOld'] = p[-1][0]; p = []
+    if x.get('inst') and old(x['inst'][-1][0]): x = {**x, 'inst': []}
     if p:
         o['pro'] = round(p[-1][1], 2); o['proQ'] = p[-1][0]
         if len(p) >= 2: o['proCh'] = round(p[-1][1] - p[max(0, len(p) - 5)][1], 2)
@@ -472,6 +514,7 @@ def peaks(hist, price):
     return out, round((tl - h[0][0]) / (365.25 * 86400), 1), (jq[-5:] or None)
 
 def metrics(d):
+    fill_from_profit(d)
     f, price, hist = d['fund'], d['price'], d['hist']; now = hist[-1][0] if hist else time.time(); k = {}
     k['pk'], k['hy'], k['jq'] = peaks(hist, price)
     eps = series(f, 'quarterlyDilutedEPS')[-4:]
@@ -489,7 +532,9 @@ def metrics(d):
             if sum(good) == 3: eps = [[t, e] if g or not isinstance(ni.get(t), (int, float)) else [t, round(ni[t] / sh, 2)] for (t, e), g in zip(eps, good)]
     if len(eps) == 4 and all(75 < days(eps[i][0], eps[i-1][0]) < 105 for i in range(1, 4)): k['eps'] = sum(x[1] for x in eps)
     if k.get('eps') and k['eps'] > 0 and price: k['pe'] = price / k['eps']
-    elif last(series(f, 'trailingPeRatio')): k['pe'] = last(series(f, 'trailingPeRatio'))[1]
+    # Yahoo's trailing P/E only when there is no EPS at all: a known loss means P/E is not meaningful (US ARE showed
+    # P/E 150.9 with EPS -8.42, CARR 39.7 with -2.22; 7 Dec 2026)
+    elif 'eps' not in k and last(series(f, 'trailingPeRatio')): k['pe'] = last(series(f, 'trailingPeRatio'))[1]
     for key, src in (('pb', 'trailingPbRatio'), ('mcap', 'trailingMarketCap')):
         x = last(series(f, src))
         if x:
@@ -541,7 +586,31 @@ def metrics(d):
     if p6 and hist[0][0] < now - 180 * 86400: k['r6m'] = price / p6 - 1
     p3 = price_at(hist, now - 91 * 86400)
     if p3: k['r3m'] = price / p3 - 1
+    # figures outside what a real business can show are bad data or not meaningful (tiny / negative equity), and the Score
+    # filter gave them full marks (ATHARVA.BO ROCE 3,583%, CONTILI.BO ROE 1,803%, TIPSFILMS P/B 20,758, KVFORGE.BO D/E
+    # -0.04; 7 Dec 2026) -> left out, shown as not available
+    for key, lo, hi in (('roe', -2, 2), ('roce', -2, 2), ('pb', 0, 200), ('de', 0, None)):
+        v = k.get(key)
+        if isinstance(v, (int, float)) and (v < lo or (hi is not None and v > hi)): k.pop(key); ODD[key] = ODD.get(key, 0) + 1
     return {a: (round(b, 4) if isinstance(b, float) else b) for a, b in k.items() if b is not None}
+
+ODD = {}   # count of figures left out as impossible, per field (printed in the run log)
+
+def fill_from_profit(d):
+    """No EPS or market cap from Yahoo or the NSE results filings - insurers (HDFCLIFE, SBILIFE, ICICILIFE, LICI, ICICIGI,
+    GICRE, NIACL, STARHEALTH), ABBOTINDIA, some US stocks (7 Dec 2026): each quarter's EPS = that quarter's net profit /
+    shares, market cap = price x shares. Shares = the NSE shareholding filing's count, else Yahoo's. Written into the fund
+    data, so the stock page shows them too; d['fundCalc'] lists what was calculated this way."""
+    f, price, hist = d.get('fund'), d.get('price'), d.get('hist') or []
+    sh = (d['sharesNSE'][1] if d.get('sharesNSE') else None) or (d.get('profile') or {}).get('shares')
+    if not isinstance(f, dict) or not isinstance(sh, (int, float)) or sh <= 0: return
+    done, ni = [], [x for x in series(f, 'quarterlyNetIncome') if isinstance(x[1], (int, float))]
+    if not series(f, 'quarterlyDilutedEPS') and len(ni) >= 4:
+        f['quarterlyDilutedEPS'] = [[t, round(v / sh, 2)] for t, v in ni]; done.append('quarterlyDilutedEPS')
+    if not series(f, 'trailingMarketCap') and isinstance(price, (int, float)) and price > 0 and hist:
+        f['trailingMarketCap'] = [[time.strftime('%Y-%m-%d', time.gmtime(hist[-1][0] + 19800)), price * sh]]; done.append('trailingMarketCap')
+    if done: d['fundCalc'] = done
+    else: d.pop('fundCalc', None)
 
 def idx_stats(sym):
     ch = json.loads(get(f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?range=2y&interval=1d'))['chart']['result'][0]
@@ -946,6 +1015,7 @@ def main():
         try: K[s] = metrics(d)
         except Exception as e: K[s] = {}; mfail.append(s); print('metrics', s, repr(e)[:160])
     if mfail: print('metrics failed for', len(mfail), 'stocks:', ' '.join(mfail[:20]))
+    print('impossible figures left out:', ODD or 'none', '| EPS / market cap from profit x shares:', sum(1 for s in K if (docs.get(s) or {}).get('fundCalc')))
     # relative strength rank: same formula as indicators.js rsRanks (3/6/12-month weights, rank 1–99 per market)
     rs_in = [{'s': s, 'r3m': k['r3m'], 'r6m': k.get('r6m'), 'r1y': k.get('r1y'), 'market': 'IN' if s.endswith(('.NS', '.BO')) else 'US'}
              for s, k in K.items() if 'r3m' in k and not docs[s].get('etf')]
@@ -980,8 +1050,13 @@ def main():
         if s in BSEX: d['bse'] = BSEX[s]
         with open(os.path.join(OUT, 's', s + '.json'), 'w') as fh: json.dump(d, fh, separators=(',', ':'))
         k = K[s]; nw = d.get('news') or {}; pr = d.get('profile') or {}
-        if not et: k = {**k, 'gm': pr.get('grossMargins'), 'om': pr.get('opMargins'), **promoter_fields(s, pr)}
-        rows.append({'s': s, 'n': d['name'], 'x': d['exchange'] or '', 'sec': '' if et else (d['sector'] or ''), 'ind': d.get('industry') or '', 'p': d['price'], 'pc': d.get('prevClose'), 'c': d['currency'], 'cap': CAP.get(s),
+        # margins above 100% (operating profit bigger than sales) or below -100% gross are bad Yahoo data (~130 small
+        # stocks, e.g. AMPL.BO operating margin 551%; 7 Dec 2026) -> left out
+        gm, om = pr.get('grossMargins'), pr.get('opMargins')
+        gm = gm if isinstance(gm, (int, float)) and -1 <= gm <= 1 else None; om = om if isinstance(om, (int, float)) and om <= 1 else None
+        if not et: k = {**k, 'gm': gm, 'om': om, **promoter_fields(s, pr)}
+        cur = d['currency'] or ('INR' if s.endswith(('.NS', '.BO')) else None)   # DHANLAXMI.NS had none from Yahoo
+        rows.append({'s': s, 'n': d['name'], 'x': d['exchange'] or '', 'sec': '' if et else (d['sector'] or ''), 'ind': d.get('industry') or '', 'p': d['price'], 'pc': d.get('prevClose'), 'c': cur, 'cap': CAP.get(s),
                      **k, 'cs': d['canslim']['score'], 'co': d['canslim']['of'], 'rs': rsr.get(s), 'an': 1 if d.get('analyst') else 0,
                      'nn': len(nw.get('items', [])), 'neg': sum(1 for i in nw.get('items', []) if 'neg' in i['g']),
                      **({'pn': 1, 'sv': (d['penny'].get('surv') or '')[:40]} if d.get('penny') else {})})
