@@ -8,6 +8,11 @@ async function ensureSummary() {
 const median = a => { a = a.filter(isNum).sort((x, y) => x - y); if (!a.length) return; const m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
 const mktOf = s => s.match(/\.(NS|BO)$/) || s.endsWith('.BSE') ? 'IN' : 'US';
 const isFinD = d => /financial/i.test(d.sector || '') && /bank|insur|credit|capital markets|mortgage|financial conglomerates|asset management/i.test(d.industry || d.sector || '') || /bank/i.test(d.industry || '');
+// lenders (banks, NBFCs, housing finance) are valued on book value and return on equity, with a required return above the
+// market's: their equity is a thin layer over borrowed money. Government-owned lenders carry policy risk (directed lending,
+// recapitalisation, dilution) and are priced with a higher one still (analyst review, 7 Dec 2026).
+const isLenderD = d => isFinD(d) && /bank|credit|mortgage/i.test(d.industry || '');
+const PSU_LENDER = /^(SBIN|BANKBARODA|PNB|CANBK|UNIONBANK|BANKINDIA|INDIANB|IOB|UCOBANK|CENTRALBK|MAHABANK|PSB|IDBI|J&KBANK|PFC|RECLTD|IRFC|IREDA|HUDCO|IFCI|LICHSGFIN).(NS|BO)$/;
 const fx = (v, d = 1) => isNum(v) ? v.toFixed(d) : '<span class="mut">n/a</span>';
 const pc = v => isNum(v) ? (v * 100).toFixed(0) + '%' : '<span class="mut">n/a</span>';
 const sec = (id, title, body, open) => `<details class="card sec" id="${id}" ${open === false ? '' : 'open'}><summary><h2>${title}</h2></summary>${body}</details>`;
@@ -124,7 +129,8 @@ function ivInputs(d, k) {
   const f = d.fund || {}, pr = d.profile || {}, india = mktOf(d.symbol) === 'IN', key = d.symbol;
   const sh = pr.shares || (last(f.annualDilutedAverageShares) || [])[1];
   const eqv = (last(f.annualStockholdersEquity) || [])[1];
-  const def = { r: india ? 12 : 9, tg: india ? 5 : 2.5, g: isNum(k.revCAGR) ? Math.max(0, Math.min(18, +(k.revCAGR * 100).toFixed(1))) : 8, aaa: india ? 7.5 : 5.0, tax: 25, dg: india ? 6 : 4, pg: india ? 5 : 3 };
+  const lend = isLenderD(d), psu = lend && PSU_LENDER.test(d.symbol || '');
+  const def = { r: india ? (psu ? 14 : lend ? 12.5 : 12) : (lend ? 10 : 9), tg: india ? 5 : 2.5, g: isNum(k.revCAGR) ? Math.max(0, Math.min(18, +(k.revCAGR * 100).toFixed(1))) : 8, aaa: india ? 7.5 : 5.0, tax: 25, dg: india ? 6 : 4, pg: india ? 5 : 3 };
   const a = IVA[key] = Object.assign({}, def, IVA[key] || {});
   return { a, def, sh, bvps: pr.bookValue || (eqv && sh ? eqv / sh : undefined), eqv };
 }
@@ -141,14 +147,20 @@ function ivCompute(d, k) {
   else { let pv = 0, c = fcf; for (let y = 1; y <= 10; y++) { const gy = y <= 5 ? g : g + (tg - g) * (y - 5) / 5; c *= 1 + gy; pv += c / Math.pow(1 + r, y); } const tv = c * (1 + tg) / (r - tg) / Math.pow(1 + r, 10);
     M.push({ m: 'DCF (free cash flow)', v: (pv + tv + (netCash || 0)) / sh, how: `Base FCF ${fmtBig(fcf, d.currency)} (avg of last ${Math.min(3, fcfA.length)} FY), ${a.g}% growth yrs 1–5 fading to ${a.tg}% by yr 10, discount ${a.r}%, terminal ${a.tg}%${isNum(netCash) ? ', plus net cash ' + fmtBig(netCash, d.currency) : ''}; ÷ ${(sh / 1e6).toFixed(0)}M shares. Terminal value = ${((tv / (pv + tv)) * 100).toFixed(0)}% of total.` }); }
   // Graham number
-  if (isNum(k.eps) && k.eps > 0 && isNum(bvps) && bvps > 0) M.push({ m: 'Graham number', v: Math.sqrt(22.5 * k.eps * bvps), how: `√(22.5 × EPS ${k.eps.toFixed(2)} × book value/share ${bvps.toFixed(2)}) — conservative, suits stable asset-heavy firms` });
+  const lend = isLenderD(d), GNA = 'Not used for banks and finance companies — Graham excluded them: a lender’s balance sheet is mostly borrowed money, so its profit multiple says little on its own';
+  if (lend) M.push({ m: 'Graham number', na: GNA });
+  else if (isNum(k.eps) && k.eps > 0 && isNum(bvps) && bvps > 0) M.push({ m: 'Graham number', v: Math.sqrt(22.5 * k.eps * bvps), how: `√(22.5 × EPS ${k.eps.toFixed(2)} × book value/share ${bvps.toFixed(2)}) — conservative, suits stable asset-heavy firms` });
   else M.push({ m: 'Graham number', na: 'Needs positive EPS and book value' });
   // Graham revised formula
-  if (isNum(k.eps) && k.eps > 0) M.push({ m: 'Graham formula (revised)', v: k.eps * (8.5 + 2 * a.g) * 4.4 / a.aaa, how: `EPS ${k.eps.toFixed(2)} × (8.5 + 2 × ${a.g}) × 4.4 ÷ ${a.aaa} (AAA/high-grade bond yield %)` });
+  if (lend) M.push({ m: 'Graham formula (revised)', na: GNA });
+  else if (isNum(k.eps) && k.eps > 0) M.push({ m: 'Graham formula (revised)', v: k.eps * (8.5 + 2 * a.g) * 4.4 / a.aaa, how: `EPS ${k.eps.toFixed(2)} × (8.5 + 2 × ${a.g}) × 4.4 ÷ ${a.aaa} (AAA/high-grade bond yield %)` });
   else M.push({ m: 'Graham formula (revised)', na: 'Needs positive EPS' });
   // P/E multiple
-  const S = SUMMARY && d.sector ? sectorStats(mktOf(d.symbol), d.sector) : null;
-  if (isNum(k.eps) && k.eps > 0 && S && isNum(S.pe)) M.push({ m: 'P/E multiple (sector median)', v: k.eps * S.pe, how: `EPS ${k.eps.toFixed(2)} × sector median P/E ${S.pe.toFixed(1)} (${S.rows.length} stocks)` });
+  // lenders: the median of lenders in the same industry and with the same kind of owner - government lenders trade at about
+  // half the P/E of private ones (a whole 'Financial Services' median mixes in exchanges, brokers and AMCs at 40× profit)
+  const psu = PSU_LENDER.test(d.symbol || ''), peers = lend && SUMMARY && d.industry ? SUMMARY.rows.filter(r => mktOf(r.s) === mktOf(d.symbol) && r.ind === d.industry && r.pe > 0 && PSU_LENDER.test(r.s) === psu) : [];
+  const S = peers.length >= 5 ? { pe: median(peers.map(r => r.pe)), rows: peers, lab: (psu ? 'government-owned ' : 'private ') + d.industry } : SUMMARY && d.sector ? sectorStats(mktOf(d.symbol), d.sector) : null;
+  if (isNum(k.eps) && k.eps > 0 && S && isNum(S.pe)) M.push({ m: 'P/E multiple (' + (S.lab ? 'peer' : 'sector') + ' median)', v: k.eps * S.pe, how: `EPS ${k.eps.toFixed(2)} × ${S.lab ? esc(S.lab) + ' median' : 'sector median'} P/E ${S.pe.toFixed(1)} (${S.rows.length} stocks)` });
   else M.push({ m: 'P/E multiple (sector median)', na: 'Needs positive EPS and sector median P/E' });
   // EPV
   const eb = (f.annualEBIT || []).slice(-3);
@@ -157,8 +169,18 @@ function ivCompute(d, k) {
   else M.push({ m: 'Earnings power value (EPV)', na: 'EBIT or share count not available' });
   // DDM
   const now = Date.now() / 1000, dps = (d.divs || []).filter(x => x[0] >= now - 365 * 86400).reduce((s, x) => s + x[1], 0), dg = a.dg / 100;
-  if (dps > 0 && r > dg) M.push({ m: 'Dividend discount (Gordon)', v: dps * (1 + dg) / (r - dg), how: `Last-12-month dividends ${dps.toFixed(2)} × (1 + ${a.dg}%) ÷ (${a.r}% − ${a.dg}%) — only meaningful for steady dividend payers` });
+  if (isLenderD(d)) M.push({ m: 'Dividend discount (Gordon)', na: 'Not used for lenders: they keep most profit to grow their loan book — the residual-income method below counts the profit paid out and the profit kept' });
+  else if (dps > 0 && r > dg) M.push({ m: 'Dividend discount (Gordon)', v: dps * (1 + dg) / (r - dg), how: `Last-12-month dividends ${dps.toFixed(2)} × (1 + ${a.dg}%) ÷ (${a.r}% − ${a.dg}%) — only meaningful for steady dividend payers` });
   else M.push({ m: 'Dividend discount (Gordon)', na: dps > 0 ? 'Discount rate must exceed dividend growth' : 'No dividends in the last 12 months' });
+  // Residual income (lenders): book value plus the profit earned above the required return - today's ROE for 5 years, then
+  // fading to the required return over the next 10 (a high ROE rarely lasts for ever: competition, credit cycles)
+  if (lend) {
+    if (isNum(k.roe) && isNum(bvps) && bvps > 0 && r > 0) {
+      const po = isNum(k.eps) && k.eps > 0 && dps > 0 ? Math.min(0.8, dps / k.eps) : 0.3; let bv = bvps, v = bvps;
+      for (let t = 1; t <= 15; t++) { const roe = t <= 5 ? k.roe : r + (k.roe - r) * (1 - (t - 5) / 10); v += (roe - r) * bv / Math.pow(1 + r, t); bv *= 1 + roe * (1 - po); }
+      M.push({ m: 'Residual income (ROE fading) ★ preferred for lenders', v, how: `Book value/share ${bvps.toFixed(2)} + the profit above a ${a.r}% required return, with ROE ${(k.roe * 100).toFixed(1)}% for 5 years, then fading to ${a.r}% over 10 years, ${Math.round(po * 100)}% of profit paid out` });
+    } else M.push({ m: 'Residual income (ROE fading)', na: 'Needs ROE and book value' });
+  }
   // Justified P/B (banks especially)
   if (isNum(k.roe) && isNum(bvps) && bvps > 0 && r > a.pg / 100) { const pb = (k.roe - a.pg / 100) / (r - a.pg / 100); if (pb > 0) M.push({ m: 'Justified P/B (ROE-based)' + (fin ? ' ★ preferred for banks' : ''), v: pb * bvps, how: `(ROE ${(k.roe * 100).toFixed(1)}% − g ${a.pg}%) ÷ (r ${a.r}% − g ${a.pg}%) = ${pb.toFixed(2)}× book value/share ${bvps.toFixed(2)}` }); else M.push({ m: 'Justified P/B (ROE-based)', na: 'ROE below assumed growth' }); }
   else M.push({ m: 'Justified P/B (ROE-based)', na: 'Needs ROE and book value' });

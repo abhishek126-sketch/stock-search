@@ -96,10 +96,18 @@ function plSpark(series, w = 320, h = 70) {   // [[label, [[date, value]...], co
 }
 function plEvidence() {
   const BT = PLBT, TR = PLTR, ref = plRef(); if (!ref) return '';
-  const t = ref.trades || {}, beat = ref.cagr >= BT.nifty.cagr, edge = (t.avgR ?? 0) > 0.05;
+  // after income tax, against what an investor would really do instead: a Nifty index fund (analyst review, 7 Dec 2026)
+  const rt = (BT.runsTax || []).find(r => r.capital === ref.capital), ft = BT.fund && (BT.fund.afterTax || []).find(r => r.capital === ref.capital), taxed = !!(rt && ft);
+  const t = ref.trades || {}, beat = taxed ? rt.cagr >= ft.cagr : ref.cagr >= BT.nifty.cagr, edge = (t.avgR ?? 0) > 0.05;
   const tone = edge && beat ? ['#15803d', '#dcfce7', '✅'] : edge || ref.ret > 0 ? ['#a16207', '#fef9c3', '⚠️'] : ['#b91c1c', '#fee2e2', '⛔'];
-  const verdict = edge && beat ? 'The rules made money after costs and beat simply holding Nifty in the history test.'
+  const verdict = edge && beat ? `The rules made money after costs${taxed ? ' and tax' : ''} and beat ${taxed ? 'a Nifty index fund' : 'simply holding Nifty'} in the history test.`
+    : taxed ? `After charges <b>and income tax</b>, ₹1 lakh following the plan grew <b>${rt.cagr}% a year</b>; the same money in a Nifty index fund grew <b>${ft.cagr}% a year</b> after its tax${rt.cagr < ft.cagr ? ` — the plan was <b>${(ft.cagr - rt.cagr).toFixed(1)} points a year worse</b>, for far more work and risk` : ''}. Treat the plan as <b>paper trades</b> until the paper portfolio below proves otherwise — or risk very little (0.25–0.5% a trade).`
     : `The rules have <b>not shown an edge after costs</b>: ${sgn(t.avgR, 2)}R per trade, ${ref.cagr}% a year vs ${BT.nifty.cagr}% for simply holding Nifty. Treat the plan as <b>paper trades</b> until the paper portfolio below proves otherwise — or risk very little (0.25–0.5% a trade).`;
+  const fyL = y => `${y}-${String((y + 1) % 100).padStart(2, '0')}`;
+  const taxHTML = !taxed ? '' : `<h3 style="margin:10px 0 4px">After income tax — vs a Nifty index fund${swq('stcg')}</h3>
+    <div class="tw"><table class="pt" id="plbttax"><tr><th style="text-align:left">Capital</th><th>Tax paid</th><th>Plan, after tax</th><th>A year</th><th>Nifty fund, after tax</th><th>A year</th></tr>
+    ${BT.runsTax.map(r => { const f = BT.fund.afterTax.find(x => x.capital === r.capital) || {}; return r.trades ? `<tr><td style="text-align:left">${inr(r.capital)}</td><td title="${esc((r.byFY || []).filter(x => x[2] > 0).map(x => 'FY ' + fyL(x[0]) + ': ₹' + x[2].toLocaleString('en-IN')).join(' · '))}">${inr(r.paid + r.due)}</td><td>${inr(r.end)}</td><td class="${r.cagr >= (f.cagr ?? -99) ? 'up' : 'dn'}">${r.cagr}%</td><td>${inr(f.end)}</td><td>${f.cagr}%</td></tr>` : `<tr><td style="text-align:left">${inr(r.capital)}</td><td colspan="3" class="mut" style="text-align:left">no trades — charges are too large for positions this small</td><td>${inr(f.end)}</td><td>${f.cagr}%</td></tr>`; }).join('')}</table></div>
+    <p class="mut" style="font-size:12.5px;margin:4px 0 0">Swing-trade profits are short-term capital gains, taxed every year with no exemption; an index fund held over a year pays long-term tax only when sold, and only above ₹1.25 lakh of gains. Paying tax every year also leaves less money working in later trades. ${esc(BT.taxNote || '')} Nifty fund = ${esc(BT.fund.name)}, ${BT.fund.cagr}% a year before tax.</p>`;
   const row = r => `<tr><td style="text-align:left">${inr(r.capital)}</td><td>${inr(r.end)}</td><td class="${r.ret >= 0 ? 'up' : 'dn'}">${sgn(r.ret)}%</td><td>${r.cagr}%</td><td class="dn">${r.maxDD}%</td><td>${r.trades.n}</td><td>${pctS(r.trades.win)}</td><td>${sgn(r.trades.avgR, 2)}R <small class="mut">(${sgn(r.trades.avgRg, 2)} before costs)</small></td><td>${r.trades.pf ?? '–'}</td><td>${inr(r.fees)}</td></tr>`;
   const grp = (o, lab) => Object.entries(o || {}).sort((x, y) => y[1].n - x[1].n).map(([k, v]) => `<tr><td style="text-align:left">${lab ? lab(k) : esc(k)}</td><td>${v.n}</td><td>${pctS(v.win)}</td><td class="${v.avgR > 0 ? 'up' : 'dn'}">${sgn(v.avgR, 2)}R</td></tr>`).join('');
   const n0 = BT.nifty.curve[0][1], nifty = BT.nifty.curve.map(([d, v]) => [d, v / n0 * ref.capital]);
@@ -117,7 +125,8 @@ function plEvidence() {
     <h3 style="margin:6px 0 4px">History test <small class="mut">(${swDate(BT.from)} → ${swDate(BT.to)}, ${BT.stocks} stocks, every evening rebuilt with today's rules)</small></h3>
     ${plSpark([[`₹1 lakh following the plan → ${inr(ref.end)}`, ref.curve, '#2563eb'], [`₹1 lakh in Nifty → ${inr(nifty[nifty.length - 1][1])}`, nifty, '#94a3b8']])}
     <div class="tw"><table class="pt" id="plbt"><tr><th style="text-align:left">Capital</th><th>Ended</th><th>Return</th><th>A year</th><th>Worst fall</th><th>Trades</th><th>Won</th><th>Per trade${swq('expectancy')}</th><th>Profit factor</th><th>Charges</th></tr>${BT.runs.map(row).join('')}
-      <tr><td style="text-align:left">Nifty (hold)</td><td>–</td><td class="${BT.nifty.ret >= 0 ? 'up' : 'dn'}">${sgn(BT.nifty.ret)}%</td><td>${BT.nifty.cagr}%</td><td class="dn">${BT.nifty.maxDD}%</td><td colspan="5" class="mut" style="text-align:left">buy and hold, no trading</td></tr></table></div>
+      <tr><td style="text-align:left">Nifty (hold)</td><td>–</td><td class="${BT.nifty.ret >= 0 ? 'up' : 'dn'}">${sgn(BT.nifty.ret)}%</td><td>${BT.nifty.cagr}%</td><td class="dn">${BT.nifty.maxDD}%</td><td colspan="5" class="mut" style="text-align:left">buy and hold, no trading (index price only, no dividends)</td></tr></table></div>
+    ${taxHTML}
     ${(() => {
       const winLossRatio = (t.avgLossR && t.avgLossR !== 0) ? Math.abs(t.avgWinR / t.avgLossR) : 2.0;
       const kelly = (typeof PlanPort !== 'undefined' && PlanPort.calcKelly) ? PlanPort.calcKelly(t.win, winLossRatio) : null;

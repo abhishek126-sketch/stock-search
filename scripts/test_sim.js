@@ -62,6 +62,23 @@ SE.advance(B, '2026-01-05', { Z: [0, 99, 99.5, 94, 95, 1] }, { Z: { e20: 97, lo5
 const t = B.closed[0];
 ok(t && near(t.gross, -500) && t.net < -500 && t.R < -1, 'stopped out: gross −₹500 (−1R), net worse after charges (' + (t && t.net) + ', ' + (t && t.R) + 'R)');
 
+// income tax: a loss year is carried forward, the next year's gain is taxed at 20% + 4% cess only above it
+{
+  const T = SE.newBook(100000, { tax: true }), run = (d0, d1, exit) => {
+    T.pending = [{ s: 'TX', E: 100, SL: 90, T1: 500, T3: 600, q: 100, theme: 'X', setup: 'continuation', grade: 'A', conf: 70, regime: 'C' }];
+    SE.advance(T, d0, { TX: [0, 99, 101, 99, 100, 1] }, { TX: { e20: 95, lo5: 95 } });
+    SE.advance(T, d1, { TX: [0, exit, exit, exit, exit, 1] }, { TX: { e20: 95, lo5: 95 } });
+  };
+  run('2025-01-02', '2025-01-03', 85);              // FY 2024-25: gap through the stop, about −₹1,500
+  run('2025-05-02', '2025-05-05', 80);              // FY 2025-26: another stop-out
+  const lossCarry = -T.closed.reduce((s, x) => s + x.net, 0);
+  T.pending = []; SE.advance(T, '2026-04-01', {}, {});   // new financial year: FY 2025-26 settled (a loss → no tax)
+  ok(T.tax.paid === 0 && near(T.tax.carry, lossCarry, 1), 'loss years pay no tax and carry the loss forward (₹' + Math.round(T.tax.carry) + ')');
+  const f = SE.fundAfterTax(100000, 2.5);
+  ok(near(f.tax, (150000 - 125000) * 0.125 * 1.04, 1) && f.end === 250000 - f.tax, 'index fund: 12.5% + cess only on gains above ₹1.25 lakh (₹' + f.tax + ')');
+  ok(SE.fyOf('2026-03-31') === 2025 && SE.fyOf('2026-04-01') === 2026 && SE.stcgRate('2024-07-22') === 0.15 && SE.stcgRate('2024-07-23') === 0.2, 'financial year and STCG rate by date');
+}
+
 // dividend accounting on open position held across ex-date
 const Bdiv = SE.newBook(100000);
 Bdiv.pending = [{ s: 'DIVCO', E: 100, SL: 95, T1: 110, T3: 120, q: 100, theme: 'X', setup: 'continuation', grade: 'A', conf: 70, regime: 'C' }];

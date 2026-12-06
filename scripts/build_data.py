@@ -415,6 +415,11 @@ def nse_fin(d, s):
         d['eqNSE'] = eqr[-1]; fe = dict(eqr); ye = series(f, 'annualStockholdersEquity')
         if ye and any(t in fe for t, _ in ye): f['annualStockholdersEquity'] = [[t, fe.get(t, v)] for t, v in ye]; used.append('annualStockholdersEquity')
     else: d.pop('eqNSE', None)
+    # banks: bad loans (gross / net NPA %) and capital (CET1) from the latest standalone results filing (results.js pr.bk),
+    # for the bank Quality score; only while under ~7 months old
+    bk = pr.get('bk')
+    if isinstance(bk, dict) and bk.get('qe') and time.time() - time.mktime(time.strptime(bk['qe'], '%Y-%m-%d')) < 210 * 86400: d['bankNSE'] = bk
+    else: d.pop('bankNSE', None)
     if used: d['fundNSE'] = {'b': pr.get('b'), 'qe': pr.get('qe'), 'keys': used, **({'epsSh': nadj} if nadj else {}), **({'unit': nunit} if nunit else {})}
     else: d.pop('fundNSE', None)
 
@@ -589,7 +594,22 @@ def metrics(d):
     # figures outside what a real business can show are bad data or not meaningful (tiny / negative equity), and the Score
     # filter gave them full marks (ATHARVA.BO ROCE 3,583%, CONTILI.BO ROE 1,803%, TIPSFILMS P/B 20,758, KVFORGE.BO D/E
     # -0.04; 7 Dec 2026) -> left out, shown as not available
-    for key, lo, hi in (('roe', -2, 2), ('roce', -2, 2), ('pb', 0, 200), ('de', 0, None)):
+    # cheapness for the Value score (analyst review, 7 Dec 2026): free-cash-flow yield = average FCF of up to 3 years /
+    # market cap; EV / EBITDA = (market cap + debt - cash) / latest year's EBITDA; dividend yield = last 12 months'
+    # dividends / price (0 for a stock with a year of history and no dividend)
+    mc = k.get('mcap')
+    fc = series(f, 'annualFreeCashFlow')[-3:]
+    if mc and mc > 0 and fc: k['fcfY'] = sum(x[1] for x in fc) / len(fc) / mc
+    ebd, csh = last(series(f, 'annualEBITDA')), last(series(f, 'annualCashAndCashEquivalents'))
+    if mc and mc > 0 and ebd and ebd[1] > 0 and dbt is not None:
+        k['evE'] = (mc + dbt - (csh[1] if csh and csh[0] == ebd[0] and csh[1] > 0 else 0)) / ebd[1]
+    dv = d.get('divs')
+    if isinstance(dv, list) and price and hist and hist[0][0] < now - 365 * 86400:
+        k['dy'] = sum(x[1] for x in dv if isinstance(x, (list, tuple)) and len(x) > 1 and isinstance(x[1], (int, float)) and x[0] >= now - 365 * 86400) / price
+    bk = d.get('bankNSE') or {}
+    for key in ('gnpa', 'nnpa', 'cet1'):
+        if isinstance(bk.get(key), (int, float)) and 0 <= bk[key] < 1 and (key != 'cet1' or bk[key] > 0): k[key] = bk[key]
+    for key, lo, hi in (('roe', -2, 2), ('roce', -2, 2), ('pb', 0, 200), ('de', 0, None), ('fcfY', -1, 1), ('evE', 0, 500), ('dy', 0, 0.5)):
         v = k.get(key)
         if isinstance(v, (int, float)) and (v < lo or (hi is not None and v > hi)): k.pop(key); ODD[key] = ODD.get(key, 0) + 1
     return {a: (round(b, 4) if isinstance(b, float) else b) for a, b in k.items() if b is not None}

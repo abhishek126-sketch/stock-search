@@ -6,12 +6,38 @@
 const PP = require('../planport.js');
 const r2 = v => Math.round(v * 100) / 100;
 
-function newBook(capital, opts = {}) { return { capital, cash: capital, open: [], pending: [], closed: [], curve: [], fees: 0, divs: 0, missed: 0, filled: 0, opts }; }
+function newBook(capital, opts = {}) { return { capital, cash: capital, open: [], pending: [], closed: [], curve: [], fees: 0, divs: 0, missed: 0, filled: 0, opts,
+  ...(opts.tax ? { tax: { fy: null, net: 0, w: 0, carry: 0, paid: 0, log: [] } } : {}) }; }
+
+// ---- income tax on trading profits (opts.tax; analyst review 7 Dec 2026). Every swing trade is a short-term capital gain
+// on listed shares: 15% for sales before 23 Jul 2024, 20% from then (Budget 2024), plus 4% cess; no exemption limit is
+// assumed (it applies only when total income is below the basic limit). Gains and losses of a financial year (Apr-Mar) are
+// netted; a net loss is carried forward (8 years allowed - never reached here). The tax is paid out of cash at the end of
+// each financial year (in reality advance-tax instalments; the timing barely matters). Surcharge not included.
+const CESS = 1.04, fyOf = day => { const y = +day.slice(0, 4); return +day.slice(5, 7) >= 4 ? y : y - 1; };
+const stcgRate = day => day < '2024-07-23' ? 0.15 : 0.20;
+function taxOn(T, net, w) {   // tax on a year's net gain, using carried-forward losses; returns [tax, carry left]
+  if (net <= 0) return [0, T.carry - net];
+  const use = Math.min(T.carry, net), rate = Math.min(0.20, Math.max(0.15, w > 0 ? w / net : 0.20));   // losses are set off against the higher-rate gains first
+  return [(net - use) * rate * CESS, T.carry - use];
+}
+function settleTax(B) {
+  const T = B.tax, [tax, carry] = taxOn(T, T.net, T.w);
+  B.cash -= tax; T.paid += tax; T.carry = carry; T.log.push([T.fy, Math.round(T.net), Math.round(tax)]); T.net = 0; T.w = 0;
+}
+// tax still due if everything were sold at the last close: this year's realised result plus the open positions' gains
+function taxIfSoldNow(B) {
+  const T = B.tax; if (!T) return 0;
+  const day = B.curve.length ? B.curve[B.curve.length - 1][0] : '2099-01-01', r = stcgRate(day);
+  const unreal = B.open.reduce((s, p) => s + p.rem * ((p.last ?? p.entry) - p.entry), 0);
+  return taxOn(T, T.net + unreal, T.w + unreal * r)[0];
+}
 const equity = (B, px) => B.cash + B.open.reduce((s, p) => s + p.rem * (px(p.s) ?? p.last ?? p.entry), 0);
 
 // bars: sym → [t, o, h, l, c, v] for this session (missing = no trade); ind: sym → {e20, lo5} after this close; divs: sym → dividend per share on ex-date
 function advance(B, day, bars, ind, divs = {}) {
   const costs = B.opts.costs || PP.COSTS, done = [];
+  if (B.tax) { const f = fyOf(day); if (B.tax.fy == null) B.tax.fy = f; else if (f !== B.tax.fy) { settleTax(B); B.tax.fy = f; } }
   const exitTrade = (p, sells) => { for (const x of sells) { const v = x.qty * x.px, f = PP.sellCost(v, costs); B.cash += v - f; B.fees += f; p.fees += f; p.sells.push([day, x.qty, r2(x.px), x.why]); } };
   // 1. fills of the orders placed last evening
   for (const o of B.pending) {
@@ -41,6 +67,7 @@ function advance(B, day, bars, ind, divs = {}) {
   }
   for (const p of done) {
     const gross = p.sells.reduce((s, x) => s + x[1] * (x[2] - p.entry), 0) + (p.divs || 0), net = gross - p.fees, risk = p.qty * p.R0;
+    if (B.tax) { B.tax.net += net; B.tax.w += net * stcgRate(day); }
     B.closed.push({ s: p.s, setup: p.setup, grade: p.grade, conf: p.conf, regime: p.regime, cl: p.cl, theme: p.theme, d0: p.d0, d1: day, days: p.days, entry: r2(p.entry), plannedE: p.plannedE, qty: p.qty, sl0: p.sl0,
       gross: r2(gross), fees: r2(p.fees), divs: r2(p.divs || 0), net: r2(net), R: r2(net / risk), Rg: r2(gross / risk), exit: p.sells[p.sells.length - 1][3], sells: p.sells });
   }
@@ -74,6 +101,20 @@ function summarize(B) {
   const ex = c.length ? c.map(([d, v], i) => 0) : [];
   return { capital: B.capital, end: c.length ? c[c.length - 1][1] : B.capital, ret: c.length ? r2((c[c.length - 1][1] / B.capital - 1) * 100) : 0, cagr: cagr(c) == null ? null : r2(cagr(c) * 100), maxDD: r2(maxDD(c) * 100),
     trades: tradeStats(T), filled: B.filled, missed: B.missed, fees: Math.round(B.fees), bySetup: by(t => t.setup), byGrade: by(t => t.grade), byConf: by(confBand), byRegime: by(t => t.regime), byClose: by(clBand),
-    byExit: by(t => t.exit.replace(/ \(.*/, '')), open: B.open.length };
+    byExit: by(t => t.exit.replace(/ \(.*/, '')), open: B.open.length, ...(B.tax ? { tax: taxSummary(B) } : {}) };
 }
-module.exports = { newBook, advance, placeOrders, summarize, tradeStats, maxDD, cagr, equity };
+// after-tax result: taxes paid each year already came out of the equity curve; the tax still due on this year's gains and
+// the open positions (as if sold at the last close) is taken off the end value, so it compares with "sell the Nifty fund"
+function taxSummary(B) {
+  const c = B.curve; if (!c.length) return null;
+  const due = taxIfSoldNow(B), end = c[c.length - 1][1] - due, y = (Date.parse(c[c.length - 1][0]) - Date.parse(c[0][0])) / 31557600000;
+  return { paid: Math.round(B.tax.paid), due: Math.round(due), end: Math.round(end), ret: r2((end / B.capital - 1) * 100), cagr: y > 0 ? r2((Math.pow(Math.max(end, 0) / B.capital, 1 / y) - 1) * 100) : null, byFY: B.tax.log };
+}
+// a Nifty index fund held for the whole period, sold at the end: long-term capital gain, 12.5% (+4% cess) above the
+// ₹1.25 lakh yearly exemption (rules from 23 Jul 2024, which apply to a sale today). Dividends are in the fund's total
+// return; the slab tax on them is left out.
+function fundAfterTax(capital, growth) {
+  const gain = capital * (growth - 1), tax = Math.max(0, gain - 125000) * 0.125 * CESS;
+  return { end: Math.round(capital * growth - tax), tax: Math.round(tax) };
+}
+module.exports = { newBook, advance, placeOrders, summarize, tradeStats, maxDD, cagr, equity, fundAfterTax, fyOf, stcgRate };

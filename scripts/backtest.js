@@ -18,8 +18,8 @@ const PIT = require('./build_pit_universe.js');
 const OUT = process.env.DATA_DIR || path.join(__dirname, '..', 'data'), CACHE = process.env.BT_CACHE || null;
 const FILE = path.join(OUT, 'backtest.json'), now = Math.floor(Date.now() / 1000), IST = 19800;
 const CAPITALS = [30000, 100000, 500000];
-const BT_V = 4;   // output format / rules; 2 = byClose (signal-day close location), 3 = top-quarter close rule on, 4 = buy list ranked by relative strength
-                 // + planstats without look-ahead (audit 23 Nov 2026). A new format or new costs rebuild at once.
+const BT_V = 5;   // output format / rules; 2 = byClose (signal-day close location), 3 = top-quarter close rule on, 4 = buy list ranked by relative strength
+                 // + planstats without look-ahead (audit 23 Nov 2026); 5 = after-tax books + Nifty index fund (7 Dec 2026). A new format or new costs rebuild at once.
 const ist = t => new Date((t + IST) * 1000).toISOString().slice(0, 10);
 const r2 = v => Math.round(v * 100) / 100;
 const med = a => { const b = a.filter(x => x != null && isFinite(x)).sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : null; };
@@ -65,15 +65,16 @@ async function main() {
     ST.push({ ...u, y, dates, idx, pairs, bars, E20: P.emaS(y.c, 20), E50: P.emaS(y.c, 50), E200: P.emaS(y.c, 200), theme: PP.themeOf(u.ind, u.sec) }); });
   console.log('backtest: price histories', ST.length, 'in', Math.round((Date.now() - t0) / 1000), 's');
   const ND = NI.t.map(ist), NC = NI.c, NH = NI.h, vix = new Map(VX ? VX.t.map((t, i) => [ist(t), VX.c[i]]) : []);
-  const books = CAPITALS.map(c => SE.newBook(c, { costs: PP.COSTS })), rCount = {}, buyLen = [];
+  // the same plan traded twice per capital: without tax (comparable with earlier tests) and with income tax on the profits
+  const books = CAPITALS.map(c => SE.newBook(c, { costs: PP.COSTS })), taxBooks = CAPITALS.map(c => SE.newBook(c, { costs: PP.COSTS, tax: true })), all = books.concat(taxBooks), rCount = {}, buyLen = [];
   const k0 = 300; let evals = 0, pitHits = 0;
   for (let k = k0; k < ND.length; k++) {
     const day = ND[k];
     // --- the session: fills, stops, targets, marks
-    const need = new Set(); for (const B of books) { B.open.forEach(p => need.add(p.s)); B.pending.forEach(o => need.add(o.s)); }
+    const need = new Set(); for (const B of all) { B.open.forEach(p => need.add(p.s)); B.pending.forEach(o => need.add(o.s)); }
     const bars = {}, ind = {};
     for (const s of need) { const x = ST.find(z => z.s === s), i = x && x.idx.get(day); if (i == null) continue; bars[s] = x.bars[i]; ind[s] = { e20: x.E20[i], lo5: Math.min(...x.y.l.slice(Math.max(0, i - 4), i + 1)) }; }
-    for (const B of books) SE.advance(B, day, bars, ind);
+    for (const B of all) SE.advance(B, day, bars, ind);
     if (k === ND.length - 1) break;                                   // no next session to trade
     // --- the evening plan
     const pit = PIT.getPitUniverseSync(day, P.RULES.minTurnover, P.RULES.minPrice);
@@ -99,19 +100,36 @@ async function main() {
       if (o && o.buy) buy.push({ s: x.s, plan: o.plan, conf: o.conf, rs: o.rs, theme: x.theme, setup: o.setup, grade: o.grade, cdl: o.cdl });
     });
     buy.sort(P.byRank); buyLen.push(buy.length);   // same order as the live plan (planrules RULES.rankBy)
-    for (const B of books) SE.placeOrders(B, { exposure: regime.exposure, cls: regime.cls, buy: buy.slice(0, 40) });
+    for (const B of all) SE.placeOrders(B, { exposure: regime.exposure, cls: regime.cls, buy: buy.slice(0, 40) });
   }
   // Nifty buy-and-hold over the same days
   const nCurve = ND.slice(k0).map((d, j) => [d, NC[k0 + j]]);
   const thin = c => c.filter((_, i) => i % 5 === 0 || i === c.length - 1);
   const runs = books.map(B => ({ ...SE.summarize(B), curve: thin(B.curve) }));
+  // what an investor would really have done instead: a Nifty 50 index fund (NIFTYBEES ETF, dividends included via Yahoo's
+  // adjusted close, fund costs already in its price), held throughout and sold at the end (long-term capital gains tax)
+  let fund = null;
+  try {
+    const r = await fetch('https://query1.finance.yahoo.com/v8/finance/chart/NIFTYBEES.NS?range=5y&interval=1d', { headers: { 'User-Agent': 'Mozilla/5.0', Accept: '*/*' }, signal: AbortSignal.timeout(30000) });
+    const ch = (await r.json()).chart.result[0], ac = (ch.indicators.adjclose || [{}])[0].adjclose || [], m = new Map();
+    ch.timestamp.forEach((tt, i) => { if (ac[i] > 0) m.set(ist(tt), ac[i]); });
+    const pts = ND.slice(k0).map(d => [d, m.get(d)]).filter(x => x[1] > 0);
+    if (pts.length > 0.9 * (ND.length - k0) && pts[0][0] === ND[k0]) {
+      const g = pts[pts.length - 1][1] / pts[0][1], curve = pts.map(([d, v]) => [d, v / pts[0][1] * 100]);
+      fund = { name: 'Nifty 50 index fund (NIFTYBEES, dividends reinvested)', ret: r2((g - 1) * 100), cagr: r2(SE.cagr(curve) * 100), maxDD: r2(SE.maxDD(curve) * 100), curve: thin(curve),
+        afterTax: CAPITALS.map(c => { const a = SE.fundAfterTax(c, g), y = (Date.parse(pts[pts.length - 1][0]) - Date.parse(pts[0][0])) / 31557600000; return { capital: c, end: a.end, tax: a.tax, ret: r2((a.end / c - 1) * 100), cagr: r2((Math.pow(a.end / c, 1 / y) - 1) * 100) }; }) };
+    } else console.log('backtest: NIFTYBEES history incomplete', pts.length);
+  } catch (e) { console.log('backtest: Nifty fund unavailable', e.message); }
+  const runsTax = taxBooks.map(B => { const s = SE.summarize(B); return { capital: s.capital, endBeforeTax: s.end, maxDD: s.maxDD, trades: s.trades.n, ...s.tax }; });
   const ref = books[1];
   const out = { v: BT_V, built: now, from: ND[k0], to: ND[ND.length - 1], sessions: ND.length - k0, stocks: ST.length, pitSessions: pitHits, universeNote: pitHits > 50 ? 'Point-in-Time historical universe (survivorship bias eliminated)' : 'today\'s liquid NSE stocks only (survivorship bias; PIT cache available via build_pit_universe.js)', costs: PP.COSTS,
     rules: { rankBy: P.RULES.rankBy, riskPct: 1, maxRisk: 5, posPct: 25, maxCostR: 0.15, slip: 0.005 }, regimeDays: rCount, avgBuyList: r2(buyLen.reduce((s, x) => s + x, 0) / Math.max(1, buyLen.length)), daysNoBuy: buyLen.filter(x => !x).length,
     nifty: { ret: r2((NC[NC.length - 1] / NC[k0] - 1) * 100), cagr: r2(SE.cagr(nCurve) * 100), maxDD: r2(SE.maxDD(nCurve) * 100), curve: thin(nCurve) },
-    runs, lastTrades: ref.closed.slice(-60).map(({ sells, ...t }) => t), evals, secs: Math.round((Date.now() - t0) / 1000) };
+    runs, runsTax, fund, taxNote: "Short-term capital gains tax on each financial year's net trading profit: 15% before 23 Jul 2024, 20% after, + 4% cess, losses carried forward; at the end, tax on this year's gains and open positions as if sold. Nifty fund: long-term gains 12.5% + cess above ₹1.25 lakh, sold at the end; slab tax on its dividends and surcharge left out.", lastTrades: ref.closed.slice(-60).map(({ sells, ...t }) => t), evals, secs: Math.round((Date.now() - t0) / 1000) };
   fs.writeFileSync(FILE, JSON.stringify(out));
   console.log('backtest:', out.from, '→', out.to, '| stocks', out.stocks, '| evaluations', evals, '| regime days', JSON.stringify(rCount), '| Nifty', out.nifty.ret + '%', 'CAGR', out.nifty.cagr + '%', 'maxDD', out.nifty.maxDD + '%');
+  for (const r of runsTax) console.log('  after tax ₹' + r.capital.toLocaleString('en-IN'), '→ ₹' + r.end.toLocaleString('en-IN'), '(CAGR ' + r.cagr + '%) | tax paid ₹' + r.paid + ', due at end ₹' + r.due, '| by FY', JSON.stringify(r.byFY));
+  if (fund) console.log('  Nifty fund: CAGR', fund.cagr + '% before tax | after tax', JSON.stringify(fund.afterTax.map(a => [a.capital, a.end, a.cagr])));
   for (const r of runs) console.log('  ₹' + r.capital.toLocaleString('en-IN'), '→ ₹' + r.end.toLocaleString('en-IN'), `(${r.ret}%, CAGR ${r.cagr}%, maxDD ${r.maxDD}%)`, '| trades', r.trades.n, 'win', r.trades.win, 'avgR net', r.trades.avgR, 'gross', r.trades.avgRg, 'PF', r.trades.pf, 'fees ₹' + r.fees, '| filled', r.filled, 'missed', r.missed);
   console.log('  by confidence (₹1L):', JSON.stringify(Object.fromEntries(Object.entries(runs[1].byConf).map(([k, v]) => [k, [v.n, v.win, v.avgR]]))));
   console.log('  by setup (₹1L):', JSON.stringify(Object.fromEntries(Object.entries(runs[1].bySetup).map(([k, v]) => [k, [v.n, v.win, v.avgR]]))), '| by regime:', JSON.stringify(Object.fromEntries(Object.entries(runs[1].byRegime).map(([k, v]) => [k, [v.n, v.win, v.avgR]]))));

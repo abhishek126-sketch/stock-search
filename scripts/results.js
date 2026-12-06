@@ -12,7 +12,9 @@
 //
 // Stores in data/x/<SYM>.json:
 //   pr = { b: 'C'|'S', q: [[quarterEnd, profit, sales, eps]] (last 8), fy: [[yearEnd, profit, sales, eps]] (last 6 March years),
-//          g5: 5-year profit ends {b, a:[end, profit], z:[start, profit]}, qe: latest quarter seen, t: checked (unix), v }
+//          g5: 5-year profit ends {b, a:[end, profit], z:[start, profit]}, qe: latest quarter seen, t: checked (unix), v,
+//          bk: banks only - {qe, gnpa, nnpa, cet1, at1} bad loans (gross / net NPA) and capital ratios as fractions, from the
+//          latest standalone filing (the consolidated one files them as 0) }
 // Only filings not read before are fetched, so after the first pass each company costs one list call per run,
 // plus 1 XBRL when it has published a new quarter.
 const fs = require('fs'), path = require('path');
@@ -83,6 +85,9 @@ function profits(x) {
   for (const k of new Set([...Object.keys(tot), ...Object.keys(own)])) (out[k] = out[k] || {}).np = own[k] ? own[k] : tot[k] ?? own[k];
   for (const k in rev) (out[k] = out[k] || {}).rev = rev[k];
   for (const k in eps) (out[k] = out[k] || {}).eps = eps[k];
+  // banks: asset quality and capital (in-capmkt banking, fractions: 0.0111 = 1.11%); 0 = not filed (consolidated results)
+  for (const [key, tag] of [['gnpa', 'PercentageOfGrossNpa'], ['nnpa', 'PercentageOfNpa'], ['cet1', 'CET1Ratio'], ['at1', 'AdditionalTier1Ratio']])
+    for (const [k, v] of Object.entries(val(tag))) if (v >= 0 && v < 1) ((out[k] = out[k] || {}).bk = out[k].bk || {})[key] = v;
   // shareholders' equity on balance-sheet dates (half-year and year-end filings): { '@YYYY-MM-DD': { eq } } - for book
   // value / P/B and bank ROE (Yahoo's bank equity includes subsidiaries' minority holders: HDFCBANK 8.17 vs ~6 lakh Cr)
   const ins = {};
@@ -187,6 +192,14 @@ async function one(sym, prev) {
       const v = (await read(fi))['@' + d]; if (v && v.eq > 0) { EQ.set(d, [d, v.eq]); break; }
     }
   }
+  // banks: bad loans and capital for the latest quarter, from its standalone filing (read once per quarter)
+  let bk = prev && prev.bk;
+  if (fl.some(f => /BANKING/i.test(f.u)) && !(bk && bk.qe === latest)) {
+    for (const fi of fl.filter(f => f.qe === latest && f.src === 'int').sort((x, y) => (x.b === 'S' ? 0 : 1) - (y.b === 'S' ? 0 : 1))) {
+      const v = ((await read(fi))[qStart(latest) + '..' + latest] || {}).bk;
+      if (v && (v.gnpa > 0 || v.cet1 > 0)) { bk = { qe: latest, ...v }; break; }
+    }
+  }
   const eqs = [...EQ.values()].sort((x, y) => x[0] < y[0] ? -1 : 1).slice(-4);
   const qs = [...Q.values()].sort((x, y) => x[0] < y[0] ? -1 : 1).slice(-8), fys = [...FY.values()].sort((x, y) => x[0] < y[0] ? -1 : 1).slice(-6);
   const ca = caOf(sym), alt = {}, probe = qs.map(r => [...r]);
@@ -198,7 +211,7 @@ async function one(sym, prev) {
     if (y1 && y0) alt[d] = [y1.np != null && y0.np != null ? Math.round(y1.np - y0.np) : null, y1.eps != null && y0.eps != null ? Math.round((y1.eps - y0.eps) * 100) / 100 : null];
   }
   const adj = restate(qs, fys, ca, alt), nf = [...qs, ...fys].filter(r => r.length > 5 && r[5] != null).length;
-  return { b, q: qs, fy: fys, g5, qe: latest, t: Math.floor(Date.now() / 1000), v: PRV, ...(adj ? { epsAdj: adj } : {}), ...(nf ? { npFix: nf } : {}), ...(eqs.length ? { eq: eqs } : {}), ...(Object.keys(alt).length ? { alt } : {}) };
+  return { b, q: qs, fy: fys, g5, qe: latest, t: Math.floor(Date.now() / 1000), v: PRV, ...(adj ? { epsAdj: adj } : {}), ...(nf ? { npFix: nf } : {}), ...(eqs.length ? { eq: eqs } : {}), ...(Object.keys(alt).length ? { alt } : {}), ...(bk ? { bk } : {}) };
 }
 // EPS on today's share count, and misread filings. Rows [end, np, rev, eps(, epsAsFiled)].
 // 1. Bonus / split: EPS of periods before the ex-date is divided by the ratio (as Yahoo / Screener restate it). Ex-dates

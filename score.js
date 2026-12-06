@@ -11,8 +11,8 @@ function sTable(C) {  // C: [weight, score 0..1 | undefined]; needs >= 40% of th
 }
 const SCORES = [
   ['ov', 'Overall', 'Weighted mix of the scores below: Quality 25 · Growth 20 · GARP 20 · Value 15 · CANSLIM 10 · Momentum 10 · Ownership 10 (needs at least half of that weight to have data).'],
-  ['q', 'Quality', 'Buffett-style: ROE (8% → 18%), operating margin (8% → 20%), low debt (D/E 1.0 → 0.3), moat proxy (ROCE 10% → 25% or gross margin 20% → 45%; banks: ROE 10% → 17%); earnings quality: operating cash flow vs EBITDA over 3 years (40% → 70%), other income as a share of profit before tax (35% → 20% or less), operating margin vs last year (−2 → +2 pts).'],
-  ['v', 'Value', 'Graham-style: adequate size, low debt (D/E 1.0 → 0.5), P/E (25 → 15), P/E × P/B (45 → 22.5), profit growth (0 → 3%/yr).'],
+  ['q', 'Quality', 'Buffett-style: ROE (8% → 18%), operating margin (8% → 20%), low debt (D/E 1.0 → 0.3), moat proxy (ROCE 10% → 25% or gross margin 20% → 45%); banks: ROE, bad loans (gross NPA 6% → 1.5%, net NPA 2% → 0.5%) and capital (CET1 9% → 14%) from their results filings; finance companies: ROE and leverage (D/E 7 → 3); earnings quality: operating cash flow vs EBITDA over 3 years (40% → 70%), other income as a share of profit before tax (35% → 20% or less), operating margin vs last year (−2 → +2 pts).'],
+  ['v', 'Value', 'How cheap the price is for what the company earns and pays out: P/E (25 → 12), Graham’s P/E × P/B (45 → 22.5), EV / EBITDA (16 → 8), free-cash-flow yield (0 → 6%), dividend yield (0 → 3%), low debt (D/E 1.0 → 0.5). A loss-making company gets no points for P/E.'],
   ['g', 'Growth', 'Fisher-style: revenue CAGR (0 → 15%/yr), profit CAGR (0 → 15%/yr), profit growing faster than sales (−5 → +2 pts).'],
   ['l', 'GARP', 'Lynch-style: PEG = P/E ÷ profit growth % (2 → 1), growth in the 20–40% sweet spot, debt (D/E 1.0 → 0.35), P/E not stretched (40 → 20).'],
   ['c', 'CANSLIM', "Share of CANSLIM letters passed (stocks with at least 5 of 7 letters checkable)."],
@@ -21,16 +21,24 @@ const SCORES = [
 const SCW = { q: 25, g: 20, l: 20, v: 15, c: 10, m: 10, o: 10 };
 let SCROWS = null, SCBUILT = -1;
 function scoreRow(r) {
-  const fin = isFinD({ sector: r.sec, industry: r.ind }), india = mktOf(r.s) === 'IN', big = india ? 2e11 : 2e9;
+  const fin = isFinD({ sector: r.sec, industry: r.ind }), india = mktOf(r.s) === 'IN';
   const loss = isNum(r.eps) ? r.eps <= 0 : false, pe = loss ? undefined : (r.pe > 0 ? r.pe : undefined), de = fin ? undefined : r.de;
   const o = { ...r, fin };
-  // banks/financials: margins, debt and ROCE don't apply (as in the report), so Quality rests on ROE (consistency + moat proxy)
-  o.q = fin ? sTable([[20, sLin(r.roe, 0.08, 0.18)], [10, sLin(r.roe, 0.1, 0.17)]])
+  // banks/financials: margins, debt and ROCE don't apply (as in the report). Quality = ROE, plus for banks the quality of
+  // the loan book (gross / net NPA) and the capital buffer (CET1) from their results filings, and for finance companies
+  // (NBFCs, housing finance) how much borrowed money sits on each rupee of equity (analyst review, 7 Dec 2026)
+  const nbfc = fin && /credit|mortgage/i.test(r.ind || '');
+  o.q = fin ? sTable([[20, sLin(r.roe, 0.08, 0.18)], [10, sLin(r.roe, 0.1, 0.17)], [15, sLin(r.gnpa, 0.06, 0.015)], [10, sLin(r.nnpa, 0.02, 0.005)],
+      [10, sLin(r.cet1, 0.09, 0.14)], [10, nbfc ? sLin(r.de, 7, 3) : undefined]])
     : sTable([[20, sLin(r.roe, 0.08, 0.18)], [15, sLin(r.om, 0.08, 0.2)], [15, sLin(de, 1, 0.3)],
       [10, isNum(r.roce) || isNum(r.gm) ? Math.max(sLin(r.roce, 0.1, 0.25) || 0, sLin(r.gm, 0.2, 0.45) || 0) : undefined],
       [10, sLin(r.cfoE, 0.4, 0.7)], [10, sLin(r.oiP, 0.35, 0.2)], [5, sLin(r.omCh, -0.02, 0.02)]]);
-  o.v = sTable([[12.5, sLin(r.mcap, big / 4, big)], [12.5, sLin(de, 1, 0.5)], [12.5, loss ? 0 : sLin(pe, 25, 15)],
-    [12.5, loss ? 0 : isNum(pe) && r.pb > 0 ? sLin(pe * r.pb, 45, 22.5) : undefined], [12.5, sLin(r.niG, 0, 0.03)]]);
+  // Value (rebuilt 7 Dec 2026): measures of price against earnings, cash and payouts. The old version also scored company
+  // size and 0-3% profit growth, so a large, stagnant company scored "cheap"; EV / EBITDA and free-cash-flow yield are not
+  // used for financials (their debt is raw material and cash flows follow deposits and loans)
+  o.v = sTable([[15, loss ? 0 : sLin(pe, 25, 12)], [12.5, loss ? 0 : isNum(pe) && r.pb > 0 ? sLin(pe * r.pb, 45, 22.5) : undefined],
+    [12.5, fin ? undefined : isNum(r.evE) ? sLin(r.evE, 16, 8) : undefined], [12.5, fin ? undefined : sLin(r.fcfY, 0, 0.06)],
+    [7.5, sLin(r.dy, 0, 0.03)], [10, sLin(de, 1, 0.5)]]);
   o.g = sTable([[25, sLin(r.revG, 0, 0.15)], [15, sLin(r.niG, 0, 0.15)], [10, isNum(r.niG) && isNum(r.revG) ? sLin(r.niG - r.revG, -0.05, 0.02) : undefined]]);
   const peg = isNum(pe) && r.niG > 0 ? pe / (r.niG * 100) : undefined;
   o.peg = peg;
