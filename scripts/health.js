@@ -21,8 +21,9 @@ function run() {
   add('own', 'high', 'Ownership adds up to more than 100%', 'Promoter + FII + DII holdings come to over 100% of the company — one of the readings is wrong (often a filing read in the wrong unit).');
   add('unitfix', 'low', 'Quarterly figures auto-corrected for units', 'The exchange filing was in lakhs / thousands / crores while the app expected rupees; the refresh rescaled it. Usually right, but worth checking against the results PDF.');
   add('qjump', 'high', 'A quarter looks misread', 'One quarter\'s revenue is over 50× (or under 1/50 of) the median of its other quarters, in a company that usually sells ₹10 crore or more a quarter —usually a unit mistake, not a real change. Growth, P/E and the earnings scans may be wrong.');
+  add('qdrop', 'low', 'Misread quarter left out automatically', 'One quarter\'s sales from Yahoo were far out of line with the quarters around it (for example ₹0.04 Cr between ₹100 Cr+ quarters), so the refresh left that quarter out of growth and the earnings scans. Check the results on the exchange website if you follow the stock.');
   add('ratio', 'mid', 'Impossible-looking ratio', 'P/E below 2 or above 300, P/B below 0.05 or above 100, or ROE beyond ±100%. The app marks these red; usually a missed split, a bad EPS or a near-zero equity.');
-  add('eps', 'mid', 'No EPS or P/E for a large / mid company', 'A Large or Mid cap with no earnings per share — the P/E, value score and fair value can\'t be worked out.');
+  add('eps', 'mid', 'No EPS or P/E for a large / mid company', 'A Large or Mid cap with 4+ quarters of results but no earnings per share (usually no share count on file) — the P/E, value score and fair value can\'t be worked out. REITs / InvITs and new listings are not listed.');
   add('price', 'mid', 'Price not updated for 10+ days', 'No new closing price in 10 days — suspended, delisted, or the price source dropped it.');
   add('band', 'low', 'No price band on file', 'An NSE stock missing from NSE\'s daily price-band list, so the plan can\'t warn about circuit limits for it.');
   add('altman', 'low', 'Altman Z far outside its normal range', 'Z below −5 or above 60 usually means one balance-sheet figure was read wrongly rather than a real extreme; the distress check for these is unreliable.');
@@ -39,7 +40,6 @@ function run() {
     if (isNum(r.pb) && r.pb > 0 && (r.pb < 0.05 || r.pb > 100)) W.push(`P/B ${r.pb.toFixed(2)}`);
     if (isNum(r.roe) && Math.abs(r.roe) > 1) W.push(`ROE ${(r.roe * 100).toFixed(0)}%`);
     if (W.length) hit('ratio', r.s, W.join(', '));
-    if ((r.cap === 'Large' || r.cap === 'Mid') && !isNum(r.eps) && !isNum(r.pe)) hit('eps', r.s, `${r.cap} cap`);
     if (nse && bands && bands.b && !(S in bands.b)) hit('band', r.s, 'not in NSE\'s list');
     const k = val.k && val.k[r.s];
     if (k && isNum(k[1]) && (k[1] < -5 || k[1] > 60)) hit('altman', r.s, `Z'' ${k[1]}`);
@@ -47,15 +47,24 @@ function run() {
     // the stock file: price age, unit fixes, quarter jumps
     let d; try { d = JSON.parse(fs.readFileSync(path.join(OUT, 's', r.s + '.json'), 'utf8')); } catch { continue; }
     const h = d.hist || [], lt = h.length ? h[h.length - 1][0] : null;
+    // missing EPS: not REITs / InvITs (P/E isn't their measure), nor new listings / demergers with under 4 quarters of results
+    const niQ = ((d.fund || {}).quarterlyNetIncome || []).filter(x => isNum(x[1])).length;
+    if ((r.cap === 'Large' || r.cap === 'Mid') && !isNum(r.eps) && !isNum(r.pe) && niQ >= 4 && !/\b(REIT|InvIT)\b|Real Estate (Investment )?Trust|Infrastructure Trust/i.test(r.n || '')) hit('eps', r.s, `${r.cap} cap, ${niQ} quarters of profit on file`);
     if (lt && (NOW - lt) / DAY > 10) hit('price', r.s, `last close ${new Date(lt * 1000).toISOString().slice(0, 10)}`);
     if (d.fundNSE && d.fundNSE.unit) hit('unitfix', r.s, `${d.fundNSE.unit} figure${d.fundNSE.unit > 1 ? 's' : ''} rescaled`);
-    const q = ((d.fund || {}).quarterlyTotalRevenue || []).filter(x => isNum(x[1]) && x[1] > 0);
-    if (q.length >= 4) {
-      for (let i = Math.max(0, q.length - 4); i < q.length; i++) {
-        const o = q.filter((_, j) => j !== i).map(x => x[1]).sort((a, b) => a - b), med = o[o.length >> 1], x = q[i][1] / med;
-        if (med >= 1e8 && (x > 50 || x < 0.02)) { hit('qjump', r.s, `quarter ${q[i][0]}: revenue ${x > 1 ? x.toFixed(0) + '×' : '1/' + (1 / x).toFixed(0)} of usual`); break; }
+    // one quarter far out of line while the quarters next to it are normal (the same rule build_data.py drop_bad_quarters
+    // applies, so normally only quarters it could not judge are left here); a business that changed size is not flagged
+    const qa = ((d.fund || {}).quarterlyTotalRevenue || []).filter(x => isNum(x[1]));
+    if (qa.length >= 4 && !qa.some(x => x[1] < 0)) {
+      const v = qa.map(x => x[1]);
+      for (let i = Math.max(0, v.length - 4); i < v.length; i++) {
+        const o = v.filter((_, j) => j !== i).sort((a, b) => a - b), med = o[o.length >> 1], x = v[i] / med;
+        if (med < 1e8 || (x <= 50 && x >= 0.02)) continue;
+        const nb = i < v.length - 1 ? [v[i - 1], v[i + 1]].filter(isNum) : v.slice(Math.max(0, i - 2), i);
+        if (nb.length && nb.every(y => y >= med / 3 && y <= med * 3)) { hit('qjump', r.s, `quarter ${qa[i][0]}: revenue ${x > 1 ? x.toFixed(0) + '×' : x > 0 ? '1/' + (1 / x).toFixed(0) : '0'} of usual`); break; }
       }
     }
+    if (Array.isArray(d.qDrop) && d.qDrop.length) hit('qdrop', r.s, `revenue left out for ${d.qDrop.join(', ')}`);
   }
   // the exchange-data job's own diagnostics (build_corp.py coverage.json)
   const jobs = [];

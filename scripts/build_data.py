@@ -405,7 +405,13 @@ def nse_fin(d, s):
     for key, rows, i in (('quarterlyNetIncome', q, 1), ('quarterlyTotalRevenue', q, 2), ('quarterlyDilutedEPS', q, 3),
                          ('annualNetIncome', a, 1), ('annualTotalRevenue', a, 2), ('annualDilutedEPS', a, 3)):
         v = sorted([r[0], r[i]] for r in rows if isinstance(r[i], (int, float)))
-        if len(v) >= 2: f[key] = v; used.append(key)
+        if len(v) >= 2:
+            # NSE's reader sometimes has only the last 2-3 quarters (older filings in another format: STARHEALTH, ATHERENERG,
+            # 7 Dec 2026), which replaced Yahoo's longer history and left no 12-month EPS / P/E: keep Yahoo's quarters
+            # from before the first NSE one
+            if key.startswith('quarterly') and len(v) < 4:
+                v = sorted([list(x) for x in series(f, key) if x[0] < v[0][0] and isinstance(x[1], (int, float))] + v)[-8:]
+            f[key] = v; used.append(key)
     # shareholders' equity from the filings' balance sheets (results.js pr.eq rows [date, eq], last 4 half-years):
     # replaces Yahoo's figure on the same year-end dates (ROE) - Yahoo's bank equity includes minority holders of
     # subsidiaries (HDFCBANK Mar-2026 8.17 lakh Cr vs 5.82 filed; ROE 8.9% vs Screener 13.6%) - and the latest one
@@ -453,6 +459,33 @@ def fix_units(rows, sh, col=2):
             if isinstance(r[c], (int, float)): r[c] = r[c] * f
         n += 1
     return n
+
+def drop_bad_quarters(d):
+    """Yahoo's quarterly sales (every BSE-only stock, and NSE stocks without exchange results) sometimes carry one quarter
+    that is ~0 or hugely inflated between normal ones (KESARENT.BO Jun-2026 Rs 0.04 Cr after Rs 166 Cr, with an Rs 18.5 Cr
+    loss; EUREKAI, VEL, CITIZEN; data-health check 7 Dec 2026). Such a quarter is left out of quarterlyTotalRevenue so
+    growth, P/S and the earnings scans don't use it; d['qDrop'] lists the dates (shown by the data-health check).
+    Rule: sales over 50x or under 1/50 of the median of the other quarters (median >= Rs 10 Cr) while the quarters next to
+    it are normal (within 3x of the median) - so a business that really changed size, or several weak quarters in a row,
+    is left alone. Companies with negative sales (investment companies) are skipped. Returns the number dropped."""
+    f = d.get('fund')
+    if not isinstance(f, dict): return 0
+    q = [x for x in series(f, 'quarterlyTotalRevenue') if isinstance(x[1], (int, float))]
+    bad = []
+    if len(q) >= 4 and not any(x[1] < 0 for x in q):
+        v = [x[1] for x in q]
+        for i, (t, r) in enumerate(q):
+            o = sorted(v[:i] + v[i + 1:]); m = o[len(o) // 2]
+            if m < 1e8 or m / 50 <= r <= m * 50: continue
+            nb = [v[j] for j in (i - 1, i + 1) if 0 <= j < len(v)] if i < len(v) - 1 else v[i - 2:i]
+            if nb and all(m / 3 <= x <= m * 3 for x in nb): bad.append(t)
+    if bad: f['quarterlyTotalRevenue'] = [x for x in series(f, 'quarterlyTotalRevenue') if x[0] not in bad]
+    # a light refresh keeps yesterday's (already cleaned) figures: remember earlier drops while the quarter stays out
+    have = {x[0] for x in series(f, 'quarterlyTotalRevenue')}
+    keep = sorted(set(bad) | {t for t in (d.get('qDrop') or []) if t not in have})
+    if keep: d['qDrop'] = keep
+    else: d.pop('qDrop', None)
+    return len(bad)
 
 def good_quarters(q):
     """Drops quarters whose sales are far out of line with the company's other quarters — a misread filing (HATSUN
@@ -1038,6 +1071,11 @@ def main():
         try: nse_fin(d, s); nfin += 'fundNSE' in d
         except Exception as e: print('nse_fin', s, e)
     print('financials from NSE results filings:', nfin)
+    nq = 0
+    for d in docs.values():
+        try: nq += drop_bad_quarters(d)
+        except Exception as e: print('drop_bad_quarters', d.get('symbol'), repr(e)[:120])
+    print('isolated misread quarters left out (Yahoo sales):', nq)
     # one stock's odd data must never stop the whole refresh: its metrics are left empty and the error is logged
     K, mfail = {}, []
     for s, d in docs.items():

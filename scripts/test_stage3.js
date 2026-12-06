@@ -78,12 +78,12 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     { s: 'OK.NS', cap: 'Large', pe: 20, eps: 10, pro: 50, fii: 20, dii: 15, proQ: '2026-09-30' },
     { s: 'OWN.NS', cap: 'Mid', pe: 20, eps: 5, pro: 71.31, fii: 71.31, dii: 6.5, proQ: '2026-09-30' },
     { s: 'OLD.NS', cap: 'Small', pe: 20, eps: 2, pro: 40, proQ: '2018-12-31' },
-    { s: 'NOEPS.NS', cap: 'Large', proQ: '2026-09-30' },
+    { s: 'NOEPS.NS', cap: 'Large', proQ: '2026-09-30' }, { s: 'NEWCO.NS', cap: 'Large', proQ: '2026-09-30' },
     { s: 'PE.BO', cap: 'Small', pe: 900, eps: 0.1 },
     { s: 'QTR.NS', cap: 'Mid', pe: 20, eps: 3, proQ: '2026-09-30' }];
   fs.writeFileSync(path.join(dir, 'summary.json'), JSON.stringify({ rows }));
   fs.writeFileSync(path.join(dir, 'bands.json'), JSON.stringify({ b: { OK: 20, OWN: 20, OLD: 5, NOEPS: 0, QTR: 10 } }));
-  for (const r of rows) fs.writeFileSync(path.join(dir, 's', r.s + '.json'), JSON.stringify({ hist: [[now - 2 * 86400, 100]], fund: { quarterlyTotalRevenue: r.s === 'QTR.NS' ? q([5e9, 5.2e9, 5.1e9, 5e9, 4.9e9, 5e6]) : q([5e9]) } }));
+  for (const r of rows) fs.writeFileSync(path.join(dir, 's', r.s + '.json'), JSON.stringify({ hist: [[now - 2 * 86400, 100]], fund: { quarterlyTotalRevenue: r.s === 'QTR.NS' ? q([5e9, 5.2e9, 5.1e9, 5e9, 4.9e9, 5e6, 5.1e9]) : q([5e9]), quarterlyNetIncome: q([5e8], r.s === 'NEWCO.NS' ? 2 : 6) } }));
   const prev = process.env.DATA_DIR; process.env.DATA_DIR = dir; delete require.cache[require.resolve('./health.js')];
   const log = console.log; console.log = () => { }; const H = require('./health.js').run(); console.log = log;
   if (prev === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = prev;
@@ -96,6 +96,18 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
   ok(!H.checks.some(c => c.s.some(x => x[0] === 'OK.NS')), 'a clean stock is not listed');
   ok(fs.existsSync(path.join(dir, 'health.json')), 'health.json written');
   fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// ---- 5. results.js: a quarter filed in Rs million and read as Rs lakh (sales and profit both 10x too small) keeps its
+//         filed EPS and gets profit and sales scaled back (IGIL Jun-2026), and a second pass changes nothing
+{
+  const R = require('./results.js'), sh = 432e6;
+  const qs = [['2025-09-30', 1.30e9, 3.04e9, 3.0], ['2025-12-31', 1.35e9, 3.20e9, 3.11], ['2026-03-31', 1.80e9, 3.69e9, 4.16], ['2026-06-30', 1.657e8, 3.708e8, 3.84], ['2026-09-30', 1.86e9, 3.98e9, 4.3]];
+  R.restate(qs, [], [], null); const r = qs[3];
+  ok(near(r[1], 1.657e9, 1e6) && near(r[2], 3.708e9, 1e6) && r[3] === 3.84, 'whole quarter read 10x too small: profit and sales rescaled, filed EPS kept (' + r.slice(1, 4).join(' / ') + ')');
+  const before = JSON.stringify(qs); R.restate(qs, [], [], null);
+  ok(JSON.stringify(qs) === before, 'a second pass leaves the repaired quarter as it is');
+  void sh;
 }
 
 console.log(fail ? `\n${fail} FAILED` : '\nall Stage 3 tests passed'); process.exit(fail ? 1 : 0);

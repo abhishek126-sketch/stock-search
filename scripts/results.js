@@ -235,8 +235,8 @@ function caOf(sym) {
 const shOf = r => r[1] > 0 && r[3] >= 0.05 ? r[1] / r[3] : null;                 // implied share count = profit / EPS
 function restate(qs, fys, ca, alt) {
   const rows = [...qs, ...fys];
-  // undo an earlier pass: r[4] = EPS as filed, r[5] = profit as filed (null when that figure was kept)
-  for (const r of rows) { if (r.length > 5 && r[5] != null) r[1] = r[5]; if (r.length > 4 && r[4] != null) r[3] = r[4]; r.length = 4; }
+  // undo an earlier pass: r[4] = EPS as filed, r[5] = profit as filed, r[6] = sales as filed (null when that figure was kept)
+  for (const r of rows) { if (r.length > 6 && r[6] != null) r[2] = r[6]; if (r.length > 5 && r[5] != null) r[1] = r[5]; if (r.length > 4 && r[4] != null) r[3] = r[4]; r.length = 4; }
   const ev = (ca || []).map(c => [c[0], caFactor(c[1] || '')]).filter(e => e[1] && Math.abs(e[1] - 1) > 0.01);
   // the action list covers ~730 days back (an empty list = no actions); a split before that leaves F = 1 anyway
   const covered = d => ca && (ev.length || Date.parse(d) > Date.now() - 720 * 864e5);
@@ -283,6 +283,13 @@ function restate(qs, fys, ca, alt) {
       // the profit back as EPS x shares (TECHM Dec-25 read as Rs 199 Cr -> ~Rs 1,120 Cr; it feeds the quarterly table,
       // growth and the earnings-momentum scan)
       if (r[2] > 0 && lg(r[1] / r[2]) > lg(r[3] * near / r[2])) { setNp(r, r[3] * near); return; }
+      // the whole period read at the wrong unit: sales AND profit 10x / 100x / 1,000x off (so the margin looks normal), while
+      // the filed EPS x shares is in line -> keep the EPS, rescale profit and sales. IGIL Jun-2026 was filed in Rs million and
+      // read as Rs lakh: profit Rs 16.6 Cr, sales Rs 37 Cr vs ~Rs 180 / 390 Cr, and the right EPS 3.84 was cut to 0.38, which
+      // left a gap in the quarters and no P/E (data-health check, 7 Dec 2026)
+      const k = r[1] > 0 && r[3] > 0 ? r[3] * near / r[1] : null, F = k && [10, 100, 1000, 0.1, 0.01, 0.001].find(x => Math.abs(Math.log(k / x)) < Math.log(1.2));
+      const sv = list.filter((x, j) => j !== i && !bad[j] && x[2] > 0).map(x => x[2]).sort((x, y) => x - y), sm = sv.length >= 2 ? sv[sv.length >> 1] : null;
+      if (F && r[2] > 0 && sm && r[2] * F > sm / 3 && r[2] * F < sm * 3) { setNp(r, r[1] * F); while (r.length < 7) r.push(null); r[6] = r[2]; r[2] = Math.round(r[2] * F); return; }
       set(r, r[1] / near);
     });
     // 4. periods older than the action list: the old test against the latest share count
