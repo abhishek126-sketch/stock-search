@@ -377,7 +377,14 @@ def nse_fin(d, s):
     # official share count from the latest shareholding-pattern filing (build_corp.py inst rows [q, fii, dii, shares]),
     # used for market cap in metrics() and for the EPS share check below; only when the filing is under ~7 months old
     shs = [r for r in (xd.get('inst') or []) if isinstance(r, list) and len(r) > 3 and isinstance(r[3], (int, float)) and r[3] > 0]
-    if shs and time.time() - time.mktime(time.strptime(shs[-1][0], '%Y-%m-%d')) < 210 * 86400: d['sharesNSE'] = [shs[-1][0], shs[-1][3]]
+    if shs and time.time() - time.mktime(time.strptime(shs[-1][0], '%Y-%m-%d')) < 210 * 86400:
+        # a bonus / split that went ex after the filing's quarter-end is not in its count: multiply by its factor
+        # (BANSALWIRE 1:5 split 16 Oct 2026 and MOLDTKPAC 1:1 bonus 9 Oct 2026 kept the 30 Sep count -> market cap 5x / 2x
+        # too low, EPS 5x / 2x too high; Screener check 7 Dec 2026)
+        today, fac = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 19800)), 1.0
+        for r in CA_SPL.get(s[:-3]) or []:
+            if isinstance(r, list) and len(r) > 1 and isinstance(r[0], str) and shs[-1][0] < r[0] <= today: fac *= ca_factor(r[1]) or 1
+        d['sharesNSE'] = [shs[-1][0], round(shs[-1][3] * fac)] + ([fac] if fac != 1 else [])
     else: d.pop('sharesNSE', None)
     # EPS on today's share count: a filing's EPS can be off from profit ÷ shares (bonus / split / new shares not yet in it,
     # or a unit slip — e.g. JNKINDIA ×2, CEATLTD ×4, JSWDULUX ×10 on 10 Nov 2026), which made the P/E far too low.
@@ -593,7 +600,10 @@ def metrics(d):
     # is used only within 1.5x of Yahoo's figure (Yahoo kept otherwise)
     if d.get('sharesNSE') and price:
         m2 = price * d['sharesNSE'][1]
-        if not k.get('mcap') or 0.67 < m2 / k['mcap'] < 1.5: k['mcap'] = m2
+        # [2] = bonus / split factor applied after the filing: Yahoo's market cap can lag the same action (BANSALWIRE 829 Cr
+        # vs 4,144 Cr after its 1:5 split), so it is also accepted when off by just that factor
+        fx = d['sharesNSE'][2] if len(d['sharesNSE']) > 2 else 1
+        if not k.get('mcap') or 0.67 < m2 / k['mcap'] < 1.5 or 0.67 < m2 / fx / k['mcap'] < 1.5: k['mcap'] = m2
     # P/B on the latest balance sheet filed with NSE (half-year), as Screener / Groww show it; Yahoo's lags share issues
     # and IPOs (COFORGE equity 9,538 -> 22,362 Cr in Sep-2026: P/B 9.3 vs 4.06) and is off for banks (HDFCBANK 1.48 vs 2.04)
     eqn = d.get('eqNSE')
