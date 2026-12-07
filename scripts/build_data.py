@@ -577,7 +577,9 @@ def metrics(d):
             ok = lambda e, n: isinstance(n, (int, float)) and abs(e) >= 0.05 and 0.8 <= (n / e) / sh <= 1.25
             good = [ok(e, ni.get(t)) for t, e in eps]
             if sum(good) == 3: eps = [[t, e] if g or not isinstance(ni.get(t), (int, float)) else [t, round(ni[t] / sh, 2)] for (t, e), g in zip(eps, good)]
-    if len(eps) == 4 and all(75 < days(eps[i][0], eps[i-1][0]) < 105 for i in range(1, 4)): k['eps'] = sum(x[1] for x in eps)
+    if len(eps) == 4 and all(75 < days(eps[i][0], eps[i-1][0]) < 105 for i in range(1, 4)):
+        # rounded: quarters that cancel out (0.01 - 0.28 + 0.25 + 0.02) left a 1e-17 float residue -> P/E 2.6e18 (JAMSHRI, KABSON)
+        k['eps'] = round(sum(x[1] for x in eps), 4)
     if k.get('eps') and k['eps'] > 0 and price: k['pe'] = price / k['eps']
     # Yahoo's trailing P/E only when there is no EPS at all: a known loss means P/E is not meaningful (US ARE showed
     # P/E 150.9 with EPS -8.42, CARR 39.7 with -2.22; 7 Dec 2026)
