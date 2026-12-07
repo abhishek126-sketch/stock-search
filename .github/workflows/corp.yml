@@ -28,4 +28,7 @@ jobs:
         env: { RES_MAXSEC: '1200' }
       - name: Earnings-momentum scan again with the profits just read (otherwise it waits for the evening refresh)
         run: node scripts/momentum.js || echo 'momentum scan skipped'
+      - name: Lock the momentum list (private app; publishing stops if this fails)
+        run: node scripts/privbox.js enc data momentum.json
+        env: { ALERTS_KEY: '${{ secrets.ALERTS_KEY }}' }
       - run: bash .github/workflows/publish.sh corp

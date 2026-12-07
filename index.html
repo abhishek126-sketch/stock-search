@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<html lang="en" class="locked"><head>
+<meta charset="utf-8"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <!-- Only this site's own script files may run (no inline scripts / onclick attributes: see boot.js), and data may only be fetched from the hosts below. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com https://cdn.jsdelivr.net https://api.github.com https://ntfy.sh https://www.alphavantage.co; worker-src 'self'; manifest-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <title>Stock Search – India & US</title>
@@ -155,6 +155,11 @@ dialog{border-top:5px solid #6366f1}
 :root[data-theme="dark"] .gq{background:#1e1b4b;color:#818cf8}
 :root[data-theme="dark"] .gq:hover{background:#4338ca;color:#fff}
 :root[data-theme="dark"] .chips button{background:#134e4a;color:#ccfbf1}
+/* private app (7 Dec 2026): until this device's key is checked (app.js PV / pvCheck) only the lock screen shows */
+html.locked body>*:not(#lockScr){display:none!important}
+#lockScr{display:none}html.locked #lockScr{display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px}
+.lockBox{background:var(--card);border-radius:14px;padding:22px;max-width:420px;width:100%;box-shadow:0 2px 12px #0002}
+.lockBox h2{margin:0 0 8px}.lockBox input{width:100%;padding:10px;font-size:16px;border:1px solid var(--line);border-radius:8px}
 </style></head>
 <body>
 <header><div class="hrow"><button id="homeBtn" title="Home" aria-label="Home">🏠</button><h1 id="logo" role="link" tabindex="0" style="cursor:pointer">📈 Stock Search</h1><button id="themeBtn" title="Toggle theme" aria-label="Toggle theme">🌙</button><button id="favBtn" title="Add to watchlist">☆</button><button id="alertsBtn" title="Price alerts">🔔</button><button id="instBtn" title="Install this app">⬇<span class="bl"> Install</span></button><button id="setBtn" title="Settings" aria-label="Settings">⚙<span class="bl"> Settings</span></button></div>

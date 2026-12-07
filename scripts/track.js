@@ -36,7 +36,7 @@ function main() {
     const B = SE.newBook(START_CAPITAL, { costs: PP.COSTS }); B.curve.push([D, START_CAPITAL]);
     SE.placeOrders(B, planOrders(plan), OPTS);
     st = { v: 1, start: D, capital: START_CAPITAL, opts: OPTS, asOf: D, book: B, prev: null, plans: [[D, plan.buy.length, plan.market.regime.cls, B.pending.map(o => o.s)]] };
-    console.log('track: started on', D, 'with ₹' + START_CAPITAL, '| orders for the next session:', B.pending.map(o => o.s).join(' ') || 'none');
+    console.log('track: started on', D, 'with ₹' + START_CAPITAL, '| orders for the next session:', B.pending.length);  // counts only: run logs of this repo are public
   } else {
     if (D < st.asOf) { console.log('track: plan', D, 'is older than the book', st.asOf, '- skipped'); return; }
     if (D === st.asOf) {                                   // the same close again: redo it from the snapshot
@@ -59,7 +59,7 @@ function main() {
     }
     SE.placeOrders(B, planOrders(plan), st.opts);
     st.asOf = D; st.plans.push([D, plan.buy.length, plan.market.regime.cls, B.pending.map(o => o.s)]); st.plans = st.plans.slice(-400);
-    console.log('track:', from, '→', D, '| sessions', days.join(','), '| equity ₹' + B.curve[B.curve.length - 1][1], '| open', B.open.map(p => p.s).join(' ') || '-', '| closed', B.closed.length, '| next orders', B.pending.map(o => o.s).join(' ') || 'none');
+    console.log('track:', from, '→', D, '| sessions', days.join(','), '| equity ₹' + B.curve[B.curve.length - 1][1], '| open', B.open.length, '| closed', B.closed.length, '| next orders', B.pending.length);  // counts only (public logs)
   }
   fs.writeFileSync(FILE, JSON.stringify(summary(st, plan)));
 }

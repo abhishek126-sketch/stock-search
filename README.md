@@ -1,6 +1,7 @@
 # Stock Search (India & US) — installable PWA
 
-Live: https://abhishek126-sketch.github.io/stock-search/
+**Private app — for the owner's personal use only.** It opens only with the owner's key; the buy / sell plan, setups, value
+lists, history test and paper portfolio are published encrypted (`scripts/privbox.js`). Nothing here is a recommendation to anyone.
 
 Search NSE (NIFTY 500) and US (S&P 500) stocks: price & day change, interactive 1M/6M/1Y/5Y chart with 50/200-DMA,
 key ratios (market cap, P/E, P/B, EPS, dividend yield, 52-week range, ROE, ROCE, debt/equity), recent quarterly results

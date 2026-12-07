@@ -34,10 +34,36 @@ const qlabel = iso => { const d = new Date(iso + 'T00:00:00Z'); return d.toLocal
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function err(m) { const e = $('#msg'); e.innerHTML = m; e.style.display = m ? 'block' : 'none'; }
 
+// ---------- private app (7 Dec 2026) ----------
+// The app is for its owner only. Advice (plan, swing / momentum / DMA / value lists, history test, paper portfolio and the
+// swing block in summary rows and s/ files) is published as AES-256-GCM boxes {v:2, iv, ct} (scripts/privbox.js), opened
+// here with the owner's key — the same ssk1_… key the Alerts page uses (LS alertsKey). Data key = SHA-256('data-enc|' + key).
+// Without the key the page shows only the lock screen and never routes.
+const PV = {
+  key: () => String(LS.get('alertsKey', '') || '').trim(),
+  tag: k => k ? k.slice(-10) : '',
+  ok: () => { const k = PV.key(); return !!k && LS.get('dataOk', '') === PV.tag(k); },
+  _ck: null, _kk: '',
+  async cryptoKey() { const k = PV.key(); if (!k || !crypto.subtle) return null; if (PV._kk !== k) { PV._kk = k; PV._ck = crypto.subtle.digest('SHA-256', new TextEncoder().encode('data-enc|' + k)).then(h => crypto.subtle.importKey('raw', h, 'AES-GCM', false, ['decrypt'])); } return PV._ck; },
+  isBox: o => !!o && typeof o === 'object' && !Array.isArray(o) && o.v === 2 && typeof o.iv === 'string' && typeof o.ct === 'string' && Object.keys(o).length === 3,
+  b64: s => Uint8Array.from(atob(s), c => c.charCodeAt(0)),
+  async open(bx) { const ck = await PV.cryptoKey(); if (!ck) throw new Error('locked'); return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: PV.b64(bx.iv) }, ck, PV.b64(bx.ct)))); },
+  // whole file boxed -> opened (throws without the key); boxed fields at the top level or in rows[] -> opened, or dropped
+  async unbox(j) {
+    if (PV.isBox(j)) return PV.open(j);
+    if (!j || typeof j !== 'object') return j;
+    const one = async (o, k) => { try { o[k] = await PV.open(o[k]); } catch { delete o[k]; } };
+    const jobs = []; for (const k in j) if (PV.isBox(j[k])) jobs.push(one(j, k));
+    if (Array.isArray(j.rows)) for (const r of j.rows) if (r && typeof r === 'object') for (const k in r) if (PV.isBox(r[k])) jobs.push(one(r, k));
+    await Promise.all(jobs); return j;
+  },
+};
+if (PV.ok()) document.documentElement.classList.remove('locked');
+
 // ---------- data loading ----------
-async function getJSON1(u) { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
+async function getJSON1(u) { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status); return PV.unbox(await r.json()); }
 async function getJSON(u) {
-  let e0; for (let i = 0; i < 3; i++) { try { return await getJSON1(u); } catch (e) { e0 = e; if (/HTTP 404/.test(e.message) && !u.startsWith(RAW)) break; await new Promise(r => setTimeout(r, 600 * (i + 1))); } }
+  let e0; for (let i = 0; i < 3; i++) { try { return await getJSON1(u); } catch (e) { e0 = e; if (e.message === 'locked' || e.name === 'OperationError') { if (e.name === 'OperationError') LS.set('dataOk', ''); throw e; } /* private data, wrong / no key: retrying won't help */ if (/HTTP 404/.test(e.message) && !u.startsWith(RAW)) break; await new Promise(r => setTimeout(r, 600 * (i + 1))); } }
   if (u.startsWith(RAW)) { try { const d = await getJSON1(u.replace(RAW, CDN)); d._viaCDN = true; return d; } catch { } }  // fallback mirror (may lag up to ~12 h)
   throw e0;
 }
@@ -458,9 +484,39 @@ $('#dlg').addEventListener('click', e => { if (e.target === $('#dlg')) $('#dlg')
 // fast (cached) loadIndex() used to render a stock opened by link before those scripts existed — the cards they add
 // (Weinstein stage, AVWAP on US pages, …) were missing until the next stock was opened. loadIndex() still starts at once.
 const DOM_READY = document.readyState === 'loading' ? new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true })) : Promise.resolve();
-Promise.all([loadIndex(), DOM_READY]).then(() => { const h = dec(location.hash.slice(1)); if (h.startsWith('ak=')) return renderLists(LISTTAB); if (h === 'glossary') showGlossary(); else if (h === 'health' && typeof showHealth === 'function') showHealth(); else if (h === 'alerts') showAlerts(); else if (h === 'value') { renderLists(LISTTAB); return openValueList(); } else if (h.startsWith('sector:')) openSector(h.slice(7)); else if (h) { const [sy, jump] = h.split('@'); openSym(sy.replace(/~av$/, ''), sy.endsWith('~av')).then(() => { const t = jump && document.getElementById(jump); if (t) { t.open = true; window.scrollTo(0, t.getBoundingClientRect().top + window.scrollY - 160); } }); } renderLists(LISTTAB); });
+// private app: the key on this device must open data/lock.json (written by scripts/privbox.js with the repo secret).
+// Checked once per key; after that the app opens offline too.
+async function pvCheck() {
+  if (PV.ok()) return true;
+  const k = PV.key(); if (!k) return false;
+  try { const j = await getJSON1(DATA + 'lock.json?t=' + Date.now()); if (j && j.ok === 'stock-search' && PV.key() === k) { LS.set('dataOk', PV.tag(k)); document.documentElement.classList.remove('locked'); return true; } } catch { }
+  return false;
+}
+function showLock() {
+  document.documentElement.classList.add('locked');
+  let el = document.getElementById('lockScr'); if (!el) { el = document.createElement('div'); el.id = 'lockScr'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="lockBox"><h2>🔒 Private app</h2><p>This app is for its owner only. Enter your key to open it.</p>
+    <p><input type="password" id="lockKey" placeholder="ssk1_… or your phone set-up link" autocomplete="off" spellcheck="false"></p>
+    <p><button class="btn" id="lockGo">Open</button></p><p class="mut" id="lockMsg"></p>
+    <details><summary class="mut">Where is my key?</summary><p class="mut">It is the same key as your price alerts. On a device where the app already opens (the Edge app on your PC, or your phone), go to 🔔 Alerts → <b>Copy phone set-up link</b>, then open that link on this device or paste it in the box above.</p></details></div>`;
+  const msg = t => { el.querySelector('#lockMsg').textContent = t; }, inp = el.querySelector('#lockKey'), go = el.querySelector('#lockGo');
+  const tryKey = async () => {
+    const m = /ssk1_[A-Za-z0-9_-]{20,}/.exec(inp.value || ''); if (!m) return msg('That is not a key — it starts with ssk1_.');
+    if (!crypto.subtle) return msg('This browser cannot open the app here (it needs https).');
+    const prev = { k: LS.get('alertsKey', ''), ok: LS.get('alertsKeyOk', false) };
+    go.disabled = true; msg('Checking…'); LS.set('alertsKey', m[0]); LS.set('dataOk', '');
+    if (await pvCheck()) {
+      if (m[0] !== prev.k) { LS.set('alertsKeyOk', false); LS.set('alertsSaved', 0); if (typeof AL === 'function') { const X = AL(); X.alerts = []; LS.set('alerts', X); } }  // as alerts.js "Use this key"
+      msg('Opening…'); location.hash = ''; location.reload(); return;
+    }
+    LS.set('alertsKey', prev.k); LS.set('alertsKeyOk', prev.ok); go.disabled = false;
+    msg('This key does not open the app (or the data could not be reached — check the connection and try again).');
+  };
+  go.onclick = tryKey; inp.onkeydown = e => { if (e.key === 'Enter') tryKey(); }; inp.focus();
+}
+Promise.all([loadIndex(), DOM_READY]).then(pvCheck).then(ok => { if (!ok) return showLock(); const h = dec(location.hash.slice(1)); if (h.startsWith('ak=')) return renderLists(LISTTAB); if (h === 'glossary') showGlossary(); else if (h === 'health' && typeof showHealth === 'function') showHealth(); else if (h === 'alerts') showAlerts(); else if (h === 'value') { renderLists(LISTTAB); return openValueList(); } else if (h.startsWith('sector:')) openSector(h.slice(7)); else if (h) { const [sy, jump] = h.split('@'); openSym(sy.replace(/~av$/, ''), sy.endsWith('~av')).then(() => { const t = jump && document.getElementById(jump); if (t) { t.open = true; window.scrollTo(0, t.getBoundingClientRect().top + window.scrollY - 160); } }); } renderLists(LISTTAB); });
 window.addEventListener('popstate', () => { if (!location.hash) goHome(true); });
-window.addEventListener('hashchange', () => { const h = dec(location.hash.slice(1)); if (h.startsWith('ak=')) return; /* alerts key link: handled by alerts.js, never looked up as a stock */ if (!h) return goHome(true); if (h === 'glossary') return showGlossary(); if (h === 'health' && typeof showHealth === 'function') return showHealth(); if (h === 'alerts') return showAlerts(); if (h === 'value') return openValueList(); if (h.startsWith('sector:')) openSector(h.slice(7)); else { const sy = h.split('@')[0].replace(/~av$/, ''); if (!CUR || CUR.symbol !== sy) openSym(sy, h.split('@')[0].endsWith('~av')); } });
+window.addEventListener('hashchange', () => { if (!PV.ok()) return; /* private app: locked */ const h = dec(location.hash.slice(1)); if (h.startsWith('ak=')) return; /* alerts key link: handled by alerts.js, never looked up as a stock */ if (!h) return goHome(true); if (h === 'glossary') return showGlossary(); if (h === 'health' && typeof showHealth === 'function') return showHealth(); if (h === 'alerts') return showAlerts(); if (h === 'value') return openValueList(); if (h.startsWith('sector:')) openSector(h.slice(7)); else { const sy = h.split('@')[0].replace(/~av$/, ''); if (!CUR || CUR.symbol !== sy) openSym(sy, h.split('@')[0].endsWith('~av')); } });
 document.querySelectorAll('#ltabs button').forEach(b => b.onclick = () => { LISTTAB = b.dataset.t; document.querySelectorAll('#ltabs button').forEach(x => x.classList.toggle('on', x === b)); renderLists(LISTTAB); });
 updFav();
 document.getElementById('tokHow').onclick = e => { e.preventDefault(); document.getElementById('dlg').close(); document.getElementById('tokHelp').showModal(); };

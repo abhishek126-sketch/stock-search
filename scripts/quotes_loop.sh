@@ -15,6 +15,8 @@ inwin() { local dow=$(date -u +%u) m=$((10#$(date -u +%H) * 60 + 10#$(date -u +%
   [ "$dow" -le 5 ] && { { [ $m -ge 225 ] && [ $m -lt 605 ]; } || { [ $m -ge 810 ] && [ $m -lt 1265 ]; }; }; }
 once() {
   (cd pub && git fetch -q --depth 1 origin data && git reset -q --hard FETCH_HEAD) && rm -rf data && cp -r pub/data ./data || return 1
+  # value.json is published encrypted (private app); the 💎 value alerts read the local copy. Never published from here.
+  node scripts/privbox.js dec data value.json >/dev/null || echo 'value list locked - value alerts skipped this round'
   python3 scripts/build_quotes.py || return 1
   python3 scripts/crosscheck.py || echo 'cross-check skipped'
   bash .github/workflows/publish.sh quotes || return 1

@@ -62,7 +62,8 @@ const testSuites = [
   'test_plan.js',
   'test_sim.js',
   'test_features_2_to_6.js',
-  'test_stage3.js'
+  'test_stage3.js',
+  'test_privbox.js'
 ];
 
 for (const suite of testSuites) {

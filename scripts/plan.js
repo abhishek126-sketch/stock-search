@@ -135,6 +135,6 @@ async function main() {
   if (outp.counts.checked === 0) refuse.push('no stocks checked');
   if (refuse.length) { console.error('plan NOT written, keeping the previous plan: ' + refuse.join('; ')); process.exit(2); }
   fs.writeFileSync(path.join(OUT, 'plan.json'), JSON.stringify(outp));
-  console.log('plan:', asOf, '→', next, '| regime', regime.cls, regime.label, regime.score, '| checked', outp.counts.checked, '| buy', buy.length, buy.slice(0, 8).map(b => b.s.replace('.NS', '')).join(' '), '| watch', watch.length, '| avoid', avoid.length, '| FII OI', oi ? oi.d : 'none');
+  console.log('plan:', asOf, '→', next, '| regime', regime.cls, regime.label, regime.score, '| checked', outp.counts.checked, '| buy', buy.length, '| watch', watch.length, '| avoid', avoid.length, '| FII OI', oi ? oi.d : 'none');
 }
 main().catch(e => { console.error('plan failed:', e); process.exit(1); });
