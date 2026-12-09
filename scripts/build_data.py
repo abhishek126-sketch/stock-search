@@ -364,6 +364,48 @@ def apply_exchange_close(docs, ex):
     print(ex, 'official close applied to', n, 'stocks for', day, '-', moved, 'of them differed from Yahoo by > 1%')
     return day.isoformat(), n
 
+ALLOT_N = re.compile(r'allot(?:ment of|ted)\s+([\d,]+)\s+(?:fully[- ]paid[- ]?(?:up\s+)?)?(equity shares|securities|shares)\b', re.I)
+ALLOT_DEBT = re.compile(r'non[- ]?convertible|debenture|\bncds?\b|\bbonds?\b|commercial paper|convertible securities', re.I)
+ALLOT_EQ = re.compile(r'esop|esps|esos|employee|stock option|qualified institution|\bqip\b|rights issue|conversion of|exercise of', re.I)
+MONTHS = {m: i + 1 for i, m in enumerate(('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'))}
+TXT_DATE = re.compile(r'\b([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(20\d\d)\b|\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?,?\s+(20\d\d)\b', re.I)
+
+def txt_date(t):
+    """First date written in an announcement ('meeting held on November 05, 2026', 'today, i.e., 24th October, 2026')."""
+    for m in TXT_DATE.finditer(t or ''):
+        mon, dd, yy = (m.group(1), m.group(2), m.group(3)) if m.group(1) else (m.group(5), m.group(4), m.group(6))
+        mo = MONTHS.get(mon.lower())
+        if mo and 1 <= int(dd) <= 31: return '%s-%02d-%02d' % (yy, mo, int(dd))
+    return None
+
+def allotments(ann, since):
+    """New equity shares a company reported allotting after `since` (its latest shareholding filing): [(date, count)].
+    Reads the NSE 'Allotment of Securities' announcements (build_corp.py x.ann). 'N equity shares' always counts (also from
+    converted debentures / warrants); NSE's 'N securities pursuant to <type>' counts only for ESOP / QIP / rights /
+    conversions - not for a preferential issue (NSE words warrants the same way: RAYMOND's 66.6 lakh 'securities' of 9 Jul
+    2026 were warrants, the 30 Sep count did not change), NCDs, bonds or convertibles. The allotment date is the meeting
+    date in the text when given (MANAKCOAT's QIP of 5 Nov 2026 was announced on 6 Nov, and a shareholding filing as of
+    5 Nov already counts it). A repeat of the same count within 7 days (revised intimation) counts once.
+    QPOWER 9 Dec 2026: QIP 39.07 lakh + preferential 10.17 lakh equity shares after the 30 Sep filing -> market cap 6% too
+    low (INDmoney check)."""
+    out = []
+    for a in ann or []:
+        t, day = (a.get('t') or '') if isinstance(a, dict) else '', (a.get('d') or '') if isinstance(a, dict) else ''
+        if not t.startswith('Allotment of Securities') or not isinstance(day, str) or len(day) < 10: continue
+        td = txt_date(t)
+        if td and td <= day[:10]: day = td
+        if not day[:10] > since: continue
+        m = ALLOT_N.search(t)
+        if not m: continue
+        if m.group(2).lower() == 'securities' and (ALLOT_DEBT.search(t) or not ALLOT_EQ.search(t)): continue
+        try: n = int(m.group(1).replace(',', ''))
+        except ValueError: continue
+        if n <= 0: continue
+        dd = time.mktime(time.strptime(day[:10], '%Y-%m-%d'))
+        if any(n == k and abs(time.mktime(time.strptime(x[:10], '%Y-%m-%d')) - dd) <= 7 * 86400 for x, k in out): continue
+        out.append((day[:10], n))
+    return sorted(out)
+
 def nse_fin(d, s):
     """Official results for NSE stocks: replace Yahoo's quarterly / annual sales, net profit and EPS with the figures
     read from the company's own NSE results filings (scripts/results.js -> data/x/<SYM>.json 'pr'), so the quarterly
@@ -382,10 +424,21 @@ def nse_fin(d, s):
         # (BANSALWIRE 1:5 split 16 Oct 2026 and MOLDTKPAC 1:1 bonus 9 Oct 2026 kept the 30 Sep count -> market cap 5x / 2x
         # too low, EPS 5x / 2x too high; Screener check 7 Dec 2026)
         today, fac = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 19800)), 1.0
+        ev = []                                               # (date, 0, factor) bonus / split, (date, 1, count) allotment
         for r in CA_SPL.get(s[:-3]) or []:
-            if isinstance(r, list) and len(r) > 1 and isinstance(r[0], str) and shs[-1][0] < r[0] <= today: fac *= ca_factor(r[1]) or 1
-        d['sharesNSE'] = [shs[-1][0], round(shs[-1][3] * fac)] + ([fac] if fac != 1 else [])
-    else: d.pop('sharesNSE', None)
+            if isinstance(r, list) and len(r) > 1 and isinstance(r[0], str) and shs[-1][0] < r[0] <= today: ev.append((r[0], 0, ca_factor(r[1]) or 1))
+        # new shares allotted after the filing (QIP, preferential, ESOP, conversions), counted in date order with any
+        # bonus / split; ignored when they would add more than half the filed count (a misread is likelier)
+        al = [(x, 1, n) for x, n in allotments(xd.get('ann'), shs[-1][0]) if x <= today]
+        if sum(n for _, _, n in al) > 0.5 * shs[-1][3]: print('allotments ignored', s, al); al = []
+        cnt, nal = float(shs[-1][3]), 0
+        for _, kind, v in sorted(ev + al):
+            if kind == 0: fac *= v; cnt *= v
+            else: cnt += v; nal += v
+        d['sharesNSE'] = [shs[-1][0], round(cnt)] + ([fac] if fac != 1 else [])
+        if nal: d['sharesAllot'] = [len(al), nal, al[-1][0]]
+        else: d.pop('sharesAllot', None)
+    else: d.pop('sharesNSE', None); d.pop('sharesAllot', None)
     # EPS on today's share count: a filing's EPS can be off from profit ÷ shares (bonus / split / new shares not yet in it,
     # or a unit slip — e.g. JNKINDIA ×2, CEATLTD ×4, JSWDULUX ×10 on 10 Nov 2026), which made the P/E far too low.
     # Shares now = Yahoo market cap ÷ the price on that date. When a period's filed EPS implies a share count more than
