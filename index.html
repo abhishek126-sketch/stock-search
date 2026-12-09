@@ -139,6 +139,7 @@ dialog{border-top:5px solid #6366f1}
 :root[data-theme="dark"] #sug div{border-bottom:1px solid var(--line)}
 :root[data-theme="dark"] #sug div:hover,:root[data-theme="dark"] #sug div.act{background:#334155}
 :root[data-theme="dark"] .tabs button{background:#1e293b;color:#cbd5e1;border-color:transparent}
+:root[data-theme="dark"] .tabs button.on{background:var(--grad);color:#fff;box-shadow:0 2px 8px #0008}
 :root[data-theme="dark"] .btn.sec{background:#1e293b;color:#cbd5e1}
 :root[data-theme="dark"] dialog{background:#151c2e;color:#f1f5f9}
 :root[data-theme="dark"] input[type=text],:root[data-theme="dark"] input[type=password],:root[data-theme="dark"] input[type=search]{background:#1e293b;color:#f1f5f9;border-color:#334155}
@@ -155,6 +156,41 @@ dialog{border-top:5px solid #6366f1}
 :root[data-theme="dark"] .gq{background:#1e1b4b;color:#818cf8}
 :root[data-theme="dark"] .gq:hover{background:#4338ca;color:#fff}
 :root[data-theme="dark"] .chips button{background:#134e4a;color:#ccfbf1}
+/* Learn & Glossary (learn.js, 9 Dec 2026) */
+.learn #gfind{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin:4px 0 10px;font-size:15px}
+.learn .gmode{margin-bottom:10px}
+.learn.gloss>div{padding:0;border-bottom:0}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.lcard{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid #e2e8f0;border-radius:12px;text-decoration:none;color:inherit;background:#fff;transition:box-shadow .15s}
+.lcard:hover{box-shadow:0 4px 14px #4f46e522;border-color:#a5b4fc}.lcard.done{border-left:4px solid #10b981}
+.lico{font-size:26px;line-height:1}
+.lv{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:9px;vertical-align:middle}
+.lv1{background:#dcfce7;color:#166534}.lv2{background:#fef3c7;color:#92400e}.lv3{background:#fee2e2;color:#991b1b}
+.lh{margin:4px 0 8px}.lh2{margin:18px 0 6px}
+.lintro p{line-height:1.6;margin:8px 0}
+.learn a.gk{color:#4338ca;font-weight:600;text-decoration:none;border-bottom:1px dotted #6366f1}
+.gex,.gxp,.ggb,.ltake{border-radius:10px;padding:8px 12px;margin:8px 0}.gex p,.gxp p,.ggb p{margin:4px 0;line-height:1.55}
+.gex{background:#fffbeb;border-left:4px solid #f59e0b}.gxp{background:#eef2ff;border-left:4px solid #6366f1}.ggb{background:#f0fdf4;border-left:4px solid #22c55e}
+.ltake{background:#f0fdfa;border-left:4px solid #14b8a6}.ltake ul{margin:4px 0 0;padding-left:20px}.ltake li{margin:3px 0}
+.gterms details.gt{border-bottom:1px solid #e2e8f0;padding:2px 0}
+.gterms summary{cursor:pointer;padding:8px 4px;list-style-position:outside;line-height:1.4}
+.gterms summary:hover{background:#f8fafc}
+.gtb{padding:0 6px 10px 6px}.gtb>p:first-child{margin:4px 0 6px;line-height:1.55}
+.gls{font-size:13px;margin:6px 0 0}
+details.gt.ghl{background:#fef9c3;border-radius:8px}
+.lnav{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:16px 0 4px}
+.lnav .btn{text-decoration:none}
+.azbar{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}
+.azbar a{min-width:26px;text-align:center;padding:3px 6px;border-radius:6px;background:#eef2ff;color:#3730a3;text-decoration:none;font-weight:600;font-size:13px}
+.azh{margin:14px 0 2px;color:#4338ca;border-bottom:2px solid #c7d2fe}
+:root[data-theme="dark"] .lcard{background:#111827;border-color:#26334d}
+:root[data-theme="dark"] .learn #gfind{background:#1e293b;color:#f1f5f9;border-color:#334155}
+:root[data-theme="dark"] .gex{background:#2a1f05}:root[data-theme="dark"] .gxp{background:#1e1b4b}:root[data-theme="dark"] .ggb{background:#052e16}:root[data-theme="dark"] .ltake{background:#042f2e}
+:root[data-theme="dark"] .gterms details.gt{border-color:#26334d}:root[data-theme="dark"] .gterms summary:hover{background:#1e293b}
+:root[data-theme="dark"] details.gt.ghl{background:#422006}
+:root[data-theme="dark"] .learn a.gk{color:#a5b4fc;border-color:#818cf8}
+:root[data-theme="dark"] .azbar a{background:#1e293b;color:#c7d2fe}:root[data-theme="dark"] .azh{color:#a5b4fc;border-color:#3730a3}
+:root[data-theme="dark"] .lv1{background:#052e16;color:#86efac}:root[data-theme="dark"] .lv2{background:#422006;color:#fcd34d}:root[data-theme="dark"] .lv3{background:#450a0a;color:#fca5a5}
 /* private app (7 Dec 2026): until this device's key is checked (app.js PV / pvCheck) only the lock screen shows */
 html.locked body>*:not(#lockScr){display:none!important}
 #lockScr{display:none}html.locked #lockScr{display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px}
@@ -169,13 +205,13 @@ html.locked body>*:not(#lockScr){display:none!important}
 <div id="msg"></div>
 <div id="home">
  <div class="card"><h2>Watchlist & quick picks</h2><div class="chips" id="chips"></div><p class="mut" id="dsinfo">Loading stock list…</p></div>
- <div class="card"><div class="tabs" id="ltabs"><button data-t="cap" class="on">🧭 Browse</button><button data-t="sc">🎯 Score filter</button><button data-t="swing">📈 Swing setups</button><button data-t="cs">📊 CANSLIM leaders</button><button data-t="sec">🏭 Sectors</button><a class="btn sec" href="#glossary" style="text-decoration:none;margin-left:auto">📖 Glossary</a></div><div id="lists"><p class="mut">Loading…</p></div></div>
+ <div class="card"><div class="tabs" id="ltabs"><button data-t="cap" class="on">🧭 Browse</button><button data-t="sc">🎯 Score filter</button><button data-t="swing">📈 Swing setups</button><button data-t="cs">📊 CANSLIM leaders</button><button data-t="sec">🏭 Sectors</button><a class="btn sec" href="#glossary" style="text-decoration:none;margin-left:auto">📖 Learn &amp; Glossary</a></div><div id="lists"><p class="mut">Loading…</p></div></div>
  <div class="card" id="dcheck"><h2>🔎 Data check</h2><p class="mut">Loading…</p></div>
  <div class="card disc"><b>Educational tool only — not personal investment advice.</b> Scores are generated automatically from public data using fixed rules. They do not consider your goals, risk tolerance or taxes. Consult a SEBI-registered investment adviser before investing.</div>
 </div>
 <div id="view" hidden></div>
 </main>
-<dialog id="dlg"><h2 style="margin-top:0">Settings</h2><p><a href="#glossary" data-close>📖 Glossary — plain-English meaning of every term</a><br><a href="#health" data-close>🩺 Data health — figures tonight's check found suspicious</a></p>
+<dialog id="dlg"><h2 style="margin-top:0">Settings</h2><p><a href="#glossary" data-close>📖 Learn &amp; Glossary — 17 step-by-step lessons and plain-English meaning of every term</a><br><a href="#health" data-close>🩺 Data health — figures tonight's check found suspicious</a></p>
 <p class="mut">Built-in data (no key needed): ~3,600 stocks — NIFTY 500 + NIFTY Microcap 250 (NSE) + S&amp;P 500 (US), tagged Large / Mid / Small / Micro / US — plus all NSE-listed ETFs, ~150 major US ETFs and every NSE/BSE penny stock under ₹50, refreshed several times each weekday from Yahoo Finance's public data by a GitHub Action.</p>
 <label><b>Alpha Vantage API key (optional)</b></label>
 <input id="avkey" type="password" placeholder="Paste your free key"><p class="mut">Adds: a live price refresh button, and searching stocks outside the built-in list (BSE codes such as <code>500325.BSE</code> / any US ticker). Get a free key at <a href="https://www.alphavantage.co/support/#api-key" target="_blank" rel="noopener">alphavantage.co/support/#api-key</a> (free tier ≈ 25 requests/day). The key stays only in this browser (localStorage).</p>
@@ -192,7 +228,7 @@ html.locked body>*:not(#lockScr){display:none!important}
 <li><b>Generate token</b>, copy it (starts with <code>github_pat_</code>), paste into ⚙ Settings here and Save.</li></ol>
 <p class="mut">The token stays in this browser only. Revoke anytime on the same GitHub page.</p>
 <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn sec" data-close>Close</button><button class="btn" data-tokset>Open Settings</button></div></dialog>
-<script src="indicators.js"></script><script src="app.js"></script><script src="ext.js"></script><script src="live.js"></script><script src="intraday.js"></script><script src="glossary.js"></script><script src="checks.js"></script><script src="report.js"></script><script src="alerts.js"></script><script src="moat.js"></script><script src="etf.js"></script><script src="glossary2.js"></script><script src="glossary3.js"></script><script src="corp.js"></script><script src="swot.js"></script><script src="auto.js"></script><script src="doubt.js"></script><script src="score.js"></script><script src="dmasetup.js"></script><script src="planport.js"></script><script src="swingui.js"></script><script src="planui.js"></script>
+<script src="indicators.js"></script><script src="app.js"></script><script src="ext.js"></script><script src="live.js"></script><script src="intraday.js"></script><script src="glossary.js"></script><script src="checks.js"></script><script src="report.js"></script><script src="alerts.js"></script><script src="moat.js"></script><script src="etf.js"></script><script src="glossary2.js"></script><script src="glossary3.js"></script><script src="corp.js"></script><script src="swot.js"></script><script src="auto.js"></script><script src="doubt.js"></script><script src="score.js"></script><script src="dmasetup.js"></script><script src="planport.js"></script><script src="swingui.js"></script><script src="planui.js"></script><script src="learn.js"></script>
 <button id="topBtn" type="button" title="Go to top" aria-label="Go to top">↑</button>
 <script src="boot.js"></script>
 </body></html>
