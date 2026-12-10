@@ -367,6 +367,11 @@ def apply_exchange_close(docs, ex):
 ALLOT_N = re.compile(r'allot(?:ment of|ted)\s+([\d,]+)\s+(?:fully[- ]paid[- ]?(?:up\s+)?)?(equity shares|securities|shares)\b', re.I)
 ALLOT_DEBT = re.compile(r'non[- ]?convertible|debenture|\bncds?\b|\bbonds?\b|commercial paper|convertible securities', re.I)
 ALLOT_EQ = re.compile(r'esop|esps|esos|employee|stock option|qualified institution|\bqip\b|rights issue|conversion of|exercise of', re.I)
+# other announcement types that can report a completed allotment ('Outcome of Board Meeting - ... allotment of 35,00,000
+# equity shares on Preferential Basis'); counted only for 'N equity shares' and never for proposals / approvals or shares
+# another company allotted (KAMDHENU 31 Oct 2026: 'allotment of 1,50,00,000 equity shares by Kamdhenu Ventures Limited')
+ALLOT_OTHER = ('Outcome of Board Meeting', 'General Updates', 'Updates')
+ALLOT_PROP = re.compile(r'in[- ]principle|propos|to be allotted|will be allotted|intends? to|subject to|seeking|approval of (?:the )?(?:share|member)|shares by\b|subsidiar|associate|joint venture|investee', re.I)
 MONTHS = {m: i + 1 for i, m in enumerate(('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'))}
 TXT_DATE = re.compile(r'\b([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(20\d\d)\b|\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?,?\s+(20\d\d)\b', re.I)
 
@@ -387,16 +392,20 @@ def allotments(ann, since):
     date in the text when given (MANAKCOAT's QIP of 5 Nov 2026 was announced on 6 Nov, and a shareholding filing as of
     5 Nov already counts it). A repeat of the same count within 7 days (revised intimation) counts once.
     QPOWER 9 Dec 2026: QIP 39.07 lakh + preferential 10.17 lakh equity shares after the 30 Sep filing -> market cap 6% too
-    low (INDmoney check)."""
+    low (INDmoney check). Board-meeting outcomes / updates count too when they state 'allotment of N equity shares' and
+    are not a proposal (SWARAJ 11 Dec 2026: 4.65 lakh from warrants on 30 Oct + 35 lakh preferential on 3 Dec were only
+    announced as 'Outcome of Board Meeting' -> market cap 13% too low)."""
     out = []
     for a in ann or []:
         t, day = (a.get('t') or '') if isinstance(a, dict) else '', (a.get('d') or '') if isinstance(a, dict) else ''
-        if not t.startswith('Allotment of Securities') or not isinstance(day, str) or len(day) < 10: continue
+        if not isinstance(day, str) or len(day) < 10: continue
+        other = not t.startswith('Allotment of Securities')
+        if other and (not t.startswith(ALLOT_OTHER) or ALLOT_PROP.search(t)): continue
         td = txt_date(t)
         if td and td <= day[:10]: day = td
         if not day[:10] > since: continue
         m = ALLOT_N.search(t)
-        if not m: continue
+        if not m or (other and m.group(2).lower() != 'equity shares'): continue
         if m.group(2).lower() == 'securities' and (ALLOT_DEBT.search(t) or not ALLOT_EQ.search(t)): continue
         try: n = int(m.group(1).replace(',', ''))
         except ValueError: continue
