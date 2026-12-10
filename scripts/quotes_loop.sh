@@ -34,8 +34,20 @@ watchdog() {
   now=$(date +%s)
   full=$(python3 -c "import json;print(int(json.load(open('pub/data/meta.json')).get('full',0)))" 2>/dev/null || echo 0)
   corp=$(python3 -c "import json;print(int(json.load(open('pub/data/corp/coverage.json')).get('built',0)))" 2>/dev/null || echo 0)
+  # evening close: after 20:00 IST, if today's NSE official close is not in yet and no full refresh has run since
+  # 19:00 IST (GitHub sometimes drops all three evening slots: 10 Dec 2026), start one. On an NSE holiday that run
+  # moves 'full' past 19:00, so it fires at most once.
+  eve=$(python3 - <<'EOF' 2>/dev/null || echo 0
+import json, datetime as D
+ist = D.timezone(D.timedelta(hours=5, minutes=30)); now = D.datetime.now(ist)
+m = json.load(open('pub/data/meta.json'))
+t19 = now.replace(hour=19, minute=0, second=0, microsecond=0).timestamp()
+print(1 if now.hour >= 20 and m.get('nseDay') != now.strftime('%Y-%m-%d') and int(m.get('full', 0)) < t19 else 0)
+EOF
+)
   for wf in data.yml corp.yml; do
     if [ "$wf" = data.yml ]; then t=$full; lim=$([ "$dow" = 1 ] && echo 216000 || echo 108000); else t=$corp; lim=43200; fi   # exchange data: 12 h (evening results filings; GitHub often drops the 20:30 / 23:45 IST runs)
+    [ "$wf" = data.yml ] && [ "$eve" = 1 ] && [ "$t" -gt 0 ] && lim=0   # today's close missing: start now
     { [ "$t" -gt 0 ] && [ $((now - t)) -gt "$lim" ]; } || continue
     busy=$(gh run list --workflow "$wf" --limit 5 --json status --jq '[.[] | select(.status != "completed")] | length' 2>/dev/null || echo 1)
     [ "$busy" = 0 ] || { echo "watchdog: $wf is $(( (now - t) / 3600 )) h old but a run is already queued"; continue; }
